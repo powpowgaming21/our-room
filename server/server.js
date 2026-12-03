@@ -284,6 +284,10 @@ function createApp(opts = {}) {
           const removed = await deleteSmokeRooms(process.env.MIGRATE_TO);
           console.log('migrate: removed ' + removed + ' smoke test room(s) from destination');
         }
+      } else if (process.env.MIGRATE_CLEAN_SMOKE === '1' && process.env.DATABASE_URL) {
+        const { deleteSmokeRooms } = require('../tools/migrate');
+        const removed = await deleteSmokeRooms(process.env.DATABASE_URL);
+        console.log('migrate: removed ' + removed + ' smoke test room(s) from the active database');
       }
       await store.init();
       rooms = await store.loadAll();

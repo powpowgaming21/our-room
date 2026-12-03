@@ -1,6 +1,6 @@
-# Lets Render build the web service from this repo.
-# It expects a Postgres named "our-room-db" to already exist in the same Render workspace
-# (create it first in the dashboard: New > Postgres > name our-room-db, region Virginia).
+# Our Room on Render's free web service.
+# DATABASE_URL is set on the service in the Render dashboard (Environment),
+# not in this file, so a Blueprint sync can't overwrite it.
 services:
   - type: web
     name: our-room
@@ -13,7 +13,3 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: our-room-db
-          property: connectionString

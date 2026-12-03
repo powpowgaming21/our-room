@@ -27,10 +27,9 @@ node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves
 
 ## Hosting (Render free tier)
 - Web service: free, Node. Sleeps after ~15 min with nobody using it; the first open after that takes ~30–60 seconds.
-- Database: set `DATABASE_URL` to any Postgres. Render's free Postgres **expires 30 days after creation**.
-  To keep the data forever for free, make a free Postgres at neon.tech or supabase.com and paste its connection string
-  into the `DATABASE_URL` environment variable on the Render service. Export the old data first:
-  `node tools/migrate.js "<old url>" "<new url>"` (copies the `rooms` and `messages` tables).
+- Database: `DATABASE_URL` is set on the Render service (Environment), not in `render.yaml`.
+  Room data and chat history live in Postgres (`rooms` and `messages` tables). To copy them
+  to a new database: `node tools/migrate.js "<old url>" "<new url>"`.
 
 ## Adding questions
 Edit `server/questions.js` (arrays near the top), commit and push. Render redeploys by itself.
