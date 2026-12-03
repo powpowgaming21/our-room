@@ -3,7 +3,7 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps'];
+  const VIEWS = ['home', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat'];
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -34,14 +34,28 @@
     conn: 'connecting', room: null, session: ls.get('session', null),
     profile: ls.get('profile', { name: '', emoji: EMOJIS[0], color: COLORS[0] }),
     joinCode: '', resuming: false, notice: '', draft: {}, sheet: null, skew: 0, installEvt: null, tries: 0, busy: false,
+    chat: { messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false },
   };
   const qp = new URLSearchParams(location.search);
   if (qp.get('join')) S.joinCode = qp.get('join').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   if (S.joinCode) S.draft['w-code'] = S.joinCode;
   if (S.session) S.resuming = true;
   const view = () => { const v = location.hash.slice(1); return VIEWS.includes(v) ? v : 'home'; };
-  const go = (v) => { if (v === 'home') { history.replaceState(null, '', location.pathname); render(); } else location.hash = v; };
-  window.addEventListener('hashchange', () => render());
+  const emptyChat = () => ({ messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false });
+  function enterChat() {
+    if (!S.chat) S.chat = emptyChat();
+    if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
+    tx({ t: 'chat.seen' });
+  }
+  function leaveChat() { tx({ t: 'chat.away' }); }
+  const go = (v) => {
+    const from = view();
+    if (v === 'chat' && from !== 'chat') enterChat();
+    if (v !== 'chat' && from === 'chat') leaveChat();
+    if (v === 'home') { history.replaceState(null, '', location.pathname); render(); }
+    else location.hash = v;
+  };
+  window.addEventListener('hashchange', () => { if (view() === 'chat') enterChat(); render(); });
 
   // ---------- connection ----------
   let ws = null, retry = null, beat = null, lastMsg = 0;
@@ -54,7 +68,7 @@
     const mine = ws;
     ws.onopen = () => {
       S.conn = 'online'; S.tries = 0; lastMsg = Date.now();
-      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token }); }
+      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token }); if (view() === 'chat') { S.chat.loaded = false; S.chat.loading = false; enterChat(); } }
       render();
     };
     ws.onmessage = (e) => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
@@ -85,8 +99,22 @@
     } else if (m.t === 'room') {
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
       S.room = m.room; render(); checkHearts();
+    } else if (m.t === 'chat') {
+      if (m.prepend) {
+        const ids = new Set(S.chat.messages.map((x) => x.id));
+        S.chat.messages = [...m.messages.filter((x) => !ids.has(x.id)), ...S.chat.messages];
+        S.chat.prepend = true;
+      } else {
+        const live = S.chat.messages; const ids = new Set(m.messages.map((x) => x.id));
+        S.chat.messages = [...m.messages, ...live.filter((x) => !ids.has(x.id))];
+      }
+      S.chat.hasMore = m.hasMore; S.chat.loaded = true; S.chat.loading = false; render();
+    } else if (m.t === 'chat.msg') {
+      if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages.push(m.message);
+      if (view() === 'chat') tx({ t: 'chat.seen' });
+      render();
     } else if (m.t === 'gone') {
-      S.session = null; ls.del('session'); S.room = null; S.resuming = false;
+      S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.chat = emptyChat();
       S.notice = 'That room is not available any more. You can start a fresh one.'; render();
     } else if (m.t === 'err') {
       S.busy = false; toast(m.msg); render();
@@ -131,7 +159,7 @@
       id, type: o.multiline ? null : 'text', placeholder: o.placeholder || '', maxlength: o.max || 100,
       autocomplete: 'off', autocapitalize: o.caps || 'sentences', enterkeyhint: o.enter || null, class: o.cls || null,
       oninput: (e) => { const v = e.target.value; S.draft[id] = v; if (o.persist) ls.set(o.persist, v); if (o.oninput) o.oninput(v); },
-      onkeydown: (e) => { if (e.key === 'Enter' && !o.multiline && o.onEnter) { e.preventDefault(); o.onEnter(); } },
+      onkeydown: (e) => { if (e.key === 'Enter' && o.onEnter && (!o.multiline || !e.shiftKey)) { e.preventDefault(); o.onEnter(); } },
     });
     el.value = S.draft[id] != null ? S.draft[id] : (o.persist ? ls.get(o.persist, '') : '');
     return el;
@@ -243,6 +271,11 @@
       h('button', { class: 'heart', onclick: sendHeart },
         h('span', { class: 'big pulse' }, '💗'),
         h('span', null, h('b', null, 'Thinking of you'), h('span', { class: 'muted small' }, 'Tap to send ' + p.name + ' a heart · ' + r.hearts.sent + ' sent, ' + r.hearts.received + ' received'))),
+      h('button', { class: 'chat-entry', onclick: () => go('chat') },
+        h('span', { class: 'e' }, '💬'),
+        h('span', { class: 'grow' }, h('b', null, 'Chat'), h('span', { class: 'muted small' }, 'Just the two of you')),
+        (r.chat && r.chat.unread) ? h('span', { class: 'badge' }, r.chat.unread > 99 ? '99+' : String(r.chat.unread)) : null,
+        h('span', { class: 'chev' }, '›')),
       h('button', { class: 'hero', onclick: () => go('daily') },
         dailyBadge ? h('span', { class: 'badge' }, dailyBadge) : null,
         h('div', { class: 'row' }, h('span', { style: 'font-size:26px' }, '🌅'), h('b', null, 'Today’s question'),
@@ -435,6 +468,51 @@
         h('div', { class: 's', style: '--c:' + p.color }, h('b', null, sc[them]), h('span', null, p.name))), mid);
   }
 
+  // ----- chat -----
+  function fmtChatTime(ts) {
+    const d = new Date(ts);
+    const nowEt = new Date(Date.now() + S.skew);
+    const day = (x) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x);
+    const time = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(d);
+    if (day(d) === day(nowEt)) return time;
+    const date = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(d);
+    return date + ' · ' + time;
+  }
+  function sendChat() {
+    const text = draft('c-text'); if (!text) return toast('Type a message first');
+    S.chat.stickBottom = true;
+    act({ t: 'chat.send', text });
+    clearDraft('c-text');
+    render();
+    const el = $('c-text'); if (el) el.focus();
+  }
+  function chat(r) {
+    const p = r.partner;
+    const loadOlder = () => {
+      if (!S.chat.hasMore || S.chat.loading || !S.chat.messages.length) return;
+      S.chat.loading = true;
+      tx({ t: 'chat.load', before: S.chat.messages[0].id });
+    };
+    const bubbles = S.chat.messages.map((m) => {
+      const mine = m.slot === r.slot;
+      const who = mine ? r.me : p;
+      return h('div', { class: 'bubble' + (mine ? ' me' : ' them'), style: '--c:' + who.color },
+        h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at)),
+        m.text);
+    });
+    return h('div', { class: 'chat-screen' },
+      back('Chat'),
+      h('div', { class: 'chat-list', id: 'chat-list', onscroll: (e) => { if (e.target.scrollTop < 64) loadOlder(); } },
+        S.chat.loading && S.chat.hasMore ? h('p', { class: 'muted small center' }, 'Loading earlier messages…') : null,
+        S.chat.hasMore && !S.chat.loading ? h('button', { class: 'btn ghost small', style: 'width:auto;margin:0 auto', onclick: loadOlder }, 'Load earlier') : null,
+        !S.chat.loaded && S.chat.loading ? h('p', { class: 'wait' }, 'Opening your chat…') : null,
+        S.chat.loaded && !S.chat.messages.length ? h('p', { class: 'muted center', style: 'margin:auto' }, 'No messages yet. Say hi 💌') : null,
+        bubbles),
+      h('div', { class: 'chat-compose' },
+        field('c-text', { multiline: true, placeholder: 'Message ' + p.name + '…', max: 800, cls: 'chat-input', onEnter: sendChat }),
+        h('button', { class: 'btn primary small', onclick: sendChat, 'aria-label': 'Send' }, 'Send')));
+  }
+
   // ----- settings sheet -----
   function settings(r) {
     const me = r.me; const dm = { name: me.name, emoji: me.emoji, color: me.color };
@@ -455,7 +533,7 @@
           S.installEvt ? h('button', { class: 'btn primary', onclick: async () => { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; render(); } }, 'Install app') : null,
           h('p', { class: 'muted small' }, 'iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'),
           h('p', { class: 'muted small' }, 'Android: open it in Chrome, tap ⋮ then “Install app” (or “Add to Home screen”).')),
-        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. You can rejoin with the code.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
+        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. You can rejoin with the code.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
   }
 
   // ---------- render with a tiny DOM "morph" so typing/scroll/focus never get disturbed ----------
@@ -464,7 +542,7 @@
     if (oldN.nodeType === 3) { if (oldN.nodeValue !== newN.nodeValue) oldN.nodeValue = newN.nodeValue; return; }
     for (const a of [...oldN.attributes]) if (!newN.hasAttribute(a.name)) oldN.removeAttribute(a.name);
     for (const a of [...newN.attributes]) if (oldN.getAttribute(a.name) !== a.value) oldN.setAttribute(a.name, a.value);
-    for (const k of ['onclick', 'oninput', 'onkeydown']) oldN[k] = newN[k];
+    for (const k of ['onclick', 'oninput', 'onkeydown', 'onscroll']) oldN[k] = newN[k];
     if (oldN.nodeName === 'INPUT' || oldN.nodeName === 'TEXTAREA') { if (oldN.value !== newN.value) oldN.value = newN.value; return; }
     const oc = [...oldN.childNodes], nc = [...newN.childNodes];
     for (let i = 0; i < nc.length; i++) { if (oc[i]) morph(oc[i], nc[i]); else oldN.appendChild(nc[i]); }
@@ -478,14 +556,25 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, daily, wyr, q21, ttt, c4, rps }[v] || home)(r);
+    return ({ home, daily, wyr, q21, ttt, c4, rps, chat }[v] || home)(r);
   }
   function render() {
     const app = $('app');
+    const list = $('chat-list');
+    const was = list ? { top: list.scrollTop, h: list.scrollHeight, bottom: list.scrollHeight - list.scrollTop - list.clientHeight < 80 } : null;
+    const prepend = !!(S.chat && S.chat.prepend);
     const key = (S.session ? 's' : 'n') + (S.room ? 'r' + (S.room.partner ? 'p' : 'w') : '') + view() + (S.resuming ? 'x' : '') + (S.sheet || '');
     const wrap = h('div', null, S.conn === 'offline' && (S.session || S.room) ? h('div', { class: 'conn' }, S.tries > 2 ? 'Reconnecting… the server may be waking up ☕' : 'Reconnecting…') : null, screen(), S.sheet === 'settings' && S.room ? settings(S.room) : null);
-    if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; return; }
-    morph(app.firstChild, wrap);
+    if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
+    else morph(app.firstChild, wrap);
+    document.body.classList.toggle('chatting', view() === 'chat' && !!(S.room && S.room.partner) && !S.sheet);
+    const list2 = $('chat-list');
+    if (list2 && view() === 'chat' && S.chat) {
+      if (prepend && was) list2.scrollTop = list2.scrollHeight - was.h + was.top;
+      else if (S.chat.stickBottom || !was || was.bottom) list2.scrollTop = list2.scrollHeight;
+      else list2.scrollTop = was.top;
+      S.chat.prepend = false; S.chat.stickBottom = false;
+    }
   }
 
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });

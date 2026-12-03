@@ -103,7 +103,27 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
   await clickText(B, 'Thinking of you'); await sleep(500);
   assert(await A.evaluate(() => document.querySelectorAll('.fl').length) > 0 || (await text(A)).includes('thinking of you')); ok('heart appears on A’s phone');
   await shot(A, '14-heart');
+
+  // chat
+  await clickText(A, 'Chat');
+  await waitText(A, 'No messages yet');
+  await A.type('#c-text', 'hello from Marc 👋');
+  await clickText(A, 'Send');
+  await waitText(A, 'hello from Marc');
+  assert(await B.evaluate(() => window.__ourRoom.room.chat.unread) === 1); ok('B sees an unread chat badge on home');
+  await shot(B, '17-chat-badge');
+  await clickText(B, 'Chat');
+  await waitText(B, 'hello from Marc');
+  assert(await B.evaluate(() => document.querySelector('#chat-list').innerText.includes('hello from Marc 👋'))); ok('B sees the live message');
+  await B.type('#c-text', '<img src=x onerror=alert(1)><b>not html</b>');
+  await clickText(B, 'Send');
+  await waitText(A, '<b>not html</b>');
+  assert(await A.evaluate(() => document.querySelectorAll('#chat-list img, #chat-list b, #chat-list script').length === 0)); ok('chat HTML is escaped (plain text only)');
+  const timeOk = await A.evaluate(() => /[0-9]/.test(document.querySelector('.bubble .meta').textContent));
+  assert(timeOk); ok('bubbles show a sent time');
+  await shot(A, '18-chat');
   const errs = [...A.errors, ...B.errors]; assert(errs.length === 0, 'page errors: ' + errs.join(' | ')); ok('no console/page errors');
+  await clickText(B, '←'); await clickText(A, '←');
   // reload resumes
   await B.reload(); await waitText(B, 'Kit & Marc'); ok('reload drops B straight back into the room');
   await shot(B, '15-home-after-reload');

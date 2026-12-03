@@ -1,6 +1,6 @@
 // Tiny service worker: lets the app open instantly and show a friendly screen when offline.
 // It never touches the live connection (WebSocket) and never caches anything private.
-const CACHE = 'our-room-v1';
+const CACHE = 'our-room-v2';
 const SHELL = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

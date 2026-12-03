@@ -152,3 +152,24 @@ label.lbl{font-size:14px;color:var(--muted);font-weight:600;margin-bottom:6px;di
 @keyframes sp{to{transform:rotate(360deg)}}
 .err{color:var(--bad);font-weight:700;text-align:center}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* chat */
+.chat-entry{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border-radius:22px;padding:16px 18px;background:linear-gradient(135deg,rgba(127,181,255,.16),rgba(183,156,255,.14));border:1px solid rgba(183,156,255,.35);position:relative}
+.chat-entry .e{font-size:28px}
+.chat-entry b{display:block}
+.chat-entry .badge{position:static;flex:none}
+.chat-entry .chev{font-size:28px;color:var(--muted);line-height:1}
+.chat-entry:active{transform:scale(.97)}
+body.chatting{height:100dvh;overflow:hidden}
+body.chatting #app{padding:calc(10px + var(--safe-t)) 0 0;height:100dvh;max-width:520px;display:flex;flex-direction:column;overflow:hidden}
+body.chatting #app>div{flex:1;min-height:0;display:flex;flex-direction:column}
+.chat-screen{display:flex;flex-direction:column;flex:1;min-height:0;padding:0 16px}
+.chat-screen .top{margin-bottom:8px}
+.chat-list{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:10px;padding:4px 0 12px}
+.bubble{max-width:82%;padding:10px 14px;border-radius:18px;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--card);border:1.5px solid var(--line);align-self:flex-start}
+.bubble.me{align-self:flex-end;background:rgba(255,138,122,.16);border-color:var(--c,var(--me))}
+.bubble.them{border-color:var(--c,var(--them))}
+.bubble .meta{font-size:12px;font-weight:700;color:var(--c,var(--muted));margin-bottom:4px}
+.chat-compose{display:flex;gap:8px;align-items:flex-end;padding:10px 0 calc(12px + var(--safe-b));border-top:1px solid var(--line);background:transparent}
+.chat-compose .chat-input, textarea.chat-input{min-height:48px;max-height:120px;flex:1;margin:0}
+.chat-compose .btn.small{min-height:48px;padding:0 18px;flex:none;border-radius:16px}

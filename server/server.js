@@ -76,6 +76,7 @@ function createApp(opts = {}) {
       v.ttt = room.games.ttt;
       v.c4 = room.games.c4;
       v.rps = G.rpsView(room, slot);
+      v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0 };
     }
     return v;
   }
@@ -95,7 +96,7 @@ function createApp(opts = {}) {
   }
 
   // ---------- message handling ----------
-  function handle(ws, ip, msg) {
+  async function handle(ws, ip, msg) {
     const ctx = sockets.get(ws) || null;
     const err = (m) => send(ws, { t: 'err', msg: m });
     if (!msg || typeof msg.t !== 'string') return;
@@ -112,7 +113,7 @@ function createApp(opts = {}) {
         code, created: t, startDate: G.etDate(t),
         members: { a: { token, ...prof, lastSeen: t }, b: null },
         hearts: { sent: { a: 0, b: 0 }, unseen: { a: 0, b: 0 } },
-        daily: {}, games: G.initGames('a'),
+        daily: {}, games: G.initGames('a'), chatUnseen: { a: 0, b: 0 },
       };
       attach(ws, room, 'a');
       send(ws, { t: 'joined', code, token });
@@ -168,6 +169,32 @@ function createApp(opts = {}) {
           room.hearts.sent[slot]++; room.hearts.unseen[G.other(slot)]++;
         } else if (msg.t === 'heart.seen') room.hearts.unseen[slot] = 0;
         break;
+      case 'chat': {
+        if (!room.members[G.other(slot)]) { e = 'Your person has not joined yet'; break; }
+        if (!room.chatUnseen) room.chatUnseen = { a: 0, b: 0 };
+        if (msg.t === 'chat.seen') {
+          room.chatUnseen[slot] = 0;
+          const c = sockets.get(ws); if (c) c.watching = true;
+        } else if (msg.t === 'chat.away') {
+          const c = sockets.get(ws); if (c) c.watching = false;
+          changed = false;
+        } else if (msg.t === 'chat.load') {
+          const beforeId = msg.before ? (msg.before | 0) : null;
+          const hist = await store.loadMessages(room.code, { beforeId, limit: 200 });
+          send(ws, { t: 'chat', messages: hist.messages, hasMore: hist.hasMore, prepend: !!beforeId });
+          changed = false;
+        } else if (msg.t === 'chat.send') {
+          if (limited('chat:' + room.code + slot, 40, 60e3)) { e = 'Slow down a little 💌'; break; }
+          const text = G.clampMulti(msg.text, 800);
+          if (!text) { e = 'Type a message first'; break; }
+          const row = await store.appendMessage(room.code, { slot, text, at: t });
+          const other = G.other(slot);
+          const watching = socketsFor(room.code).some(([sock, c]) => c.slot === other && c.watching && sock.readyState === 1);
+          if (!watching) room.chatUnseen[other]++;
+          for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.msg', message: row });
+        } else { e = 'Unknown action'; changed = false; }
+        break;
+      }
       case 'sync': break;
       default: {
         if (!room.members.b) { e = 'Waiting for your person to join'; break; }
@@ -221,9 +248,9 @@ function createApp(opts = {}) {
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       let msg; try { msg = JSON.parse(data.toString()); } catch { return; }
-      try { handle(ws, ip, msg); } catch (e) { console.error('handler error', e); send(ws, { t: 'err', msg: 'Something went wrong' }); }
+      try { await handle(ws, ip, msg); } catch (e) { console.error('handler error', e); send(ws, { t: 'err', msg: 'Something went wrong' }); }
     });
     ws.on('close', () => {
       const c = sockets.get(ws); sockets.delete(ws);
@@ -245,6 +272,7 @@ function createApp(opts = {}) {
     async start(port, host) {
       await store.init();
       rooms = await store.loadAll();
+      for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; }
       await new Promise((r) => server.listen(port, host, r));
       return server.address().port;
     },

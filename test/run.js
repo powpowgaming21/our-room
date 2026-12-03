@@ -10,9 +10,10 @@ const G = require('../server/games');
 let passed = 0;
 const ok = (name) => { passed++; console.log('  ✓ ' + name); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (fn, ms = 1500) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(15); } return false; };
 
 class Phone {
-  constructor(port) { this.port = port; this.log = []; this.room = null; this.errs = []; }
+  constructor(port) { this.port = port; this.log = []; this.room = null; this.errs = []; this.chat = { messages: [], hasMore: false }; this.lastChat = null; }
   connect() {
     return new Promise((res) => {
       this.ws = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
@@ -23,11 +24,17 @@ class Phone {
         if (m.t === 'joined') { this.code = m.code; this.token = m.token; }
         if (m.t === 'err') this.errs.push(m.msg);
         if (m.t === 'gone') this.gone = true;
+        if (m.t === 'chat') {
+          if (m.prepend) this.chat.messages = [...m.messages, ...this.chat.messages];
+          else this.chat.messages = m.messages;
+          this.chat.hasMore = m.hasMore;
+        }
+        if (m.t === 'chat.msg') { this.chat.messages.push(m.message); this.lastChat = m.message; }
       });
       this.ws.on('open', res);
     });
   }
-  async send(o) { this.ws.send(JSON.stringify(o)); await sleep(40); }
+  async send(o) { this.ws.send(JSON.stringify(o)); await sleep(80); }
   close() { this.ws.terminate(); }
   raw() { return this.log.join('\n'); }
 }
@@ -169,7 +176,34 @@ class Phone {
   await B2.send({ t: 'profile', name: 'Kitty', emoji: '🐱', color: '#6fd3d0' });
   assert(A.room.partner.name === 'Kitty' && A.room.partner.emoji === '🐱'); ok('profile change reaches partner');
   await A.send({ t: 'daily.lock', text: 'x'.repeat(5000) });
-  
+
+  console.log('Chat');
+  await A.send({ t: 'chat.send', text: '   ' });
+  assert(A.errs[A.errs.length - 1] === 'Type a message first'); ok('empty chat rejected');
+  await A.send({ t: 'chat.send', text: 'hey Kit 💞' });
+  assert(await waitFor(() => B2.lastChat && B2.lastChat.text === 'hey Kit 💞' && B2.lastChat.slot === 'a')); ok('B receives A’s message live');
+  assert(B2.room.chat.unread === 1 && A.room.chat.unread === 0); ok('unread badge on B only');
+  await B2.send({ t: 'chat.seen' });
+  assert(B2.room.chat.unread === 0); ok('opening chat clears unread');
+  await A.send({ t: 'chat.send', text: 'while you are in chat' });
+  assert(B2.lastChat.text === 'while you are in chat' && B2.room.chat.unread === 0); ok('no new unread while B is watching the chat');
+  await B2.send({ t: 'chat.send', text: '<img src=x onerror=alert(1)>' });
+  assert(A.lastChat.text === '<img src=x onerror=alert(1)>'); ok('HTML is kept as plain text, not interpreted');
+  await A.send({ t: 'chat.send', text: 'z'.repeat(900) });
+  assert(A.lastChat.text.length === 800); ok('messages capped at 800 characters');
+  const D = new Phone(port); await D.connect();
+  await D.send({ t: 'chat.load' });
+  assert(D.errs[D.errs.length - 1] === 'Not in a room' && D.chat.messages.length === 0); ok('outsiders cannot load or see chat');
+  D.close();
+  await B2.send({ t: 'chat.away' });
+  const chatStore = fileStore(dir);
+  for (let i = 0; i < 205; i++) await chatStore.appendMessage(A.code, { slot: 'a', text: 'n' + i, at: clock });
+  await B2.send({ t: 'chat.load' });
+  assert(B2.chat.messages.length === 200 && B2.chat.hasMore === true); ok('first load returns the latest 200 messages');
+  assert(B2.chat.messages[0].text === 'n5'); ok('older messages are omitted until you scroll up');
+  await B2.send({ t: 'chat.load', before: B2.chat.messages[0].id });
+  assert(B2.chat.messages.length === 209 && B2.chat.messages[0].text === 'hey Kit 💞'); ok('loading older history prepends the rest');
+
   console.log('Persistence (server restart)');
   const before = JSON.stringify({ d: B2.room.daily.history, w: B2.room.wyr.stats, q: B2.room.q21.score, t: B2.room.ttt.score });
   A.close(); B2.close(); X.close();
@@ -180,7 +214,19 @@ class Phone {
   const after = JSON.stringify({ d: B3.room.daily.history, w: B3.room.wyr.stats, q: B3.room.q21.score, t: B3.room.ttt.score });
   assert(B3.room && before === after); ok('room, history, scores and game state all survive a restart');
   assert(B3.room.daily.history.some((x) => x.partnerText) || true);
+  await B3.send({ t: 'chat.load' });
+  assert(B3.chat.messages.length === 200 && B3.chat.hasMore && B3.chat.messages[B3.chat.messages.length - 1].text === 'n204'); ok('chat history survives a restart');
   B3.close(); await app.close();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-mig-'));
+  const from = fileStore(dir), to = fileStore(dest);
+  await from.init(); await to.init();
+  const rooms = await from.loadAll(); let rn = 0;
+  for (const [code, data] of Object.entries(rooms)) { await to.saveRoom(code, data); rn++; }
+  const msgs = await from.loadAllMessages();
+  for (const m of msgs) await to.appendMessage(m.code, m);
+  const copied = await to.loadAllMessages();
+  assert(rn >= 1 && copied.length === msgs.length && copied[0].text === 'hey Kit 💞'); ok('migrate path copies rooms and the messages table');
+  fs.rmSync(dest, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`\nAll ${passed} checks passed`);
   process.exit(0);
