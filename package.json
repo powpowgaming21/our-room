@@ -1,0 +1,11 @@
+{
+  "name": "our-room",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A cozy private room for two people far apart",
+  "main": "server/server.js",
+  "scripts": { "start": "node server/server.js", "test": "node test/run.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "pg": "^8.13.0", "ws": "^8.18.0" },
+  "devDependencies": { "puppeteer-core": "^24.0.0" }
+}

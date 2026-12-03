@@ -1,0 +1,270 @@
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const G = require('./games');
+const { createStore } = require('./store');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
+const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+};
+
+function newCode(rooms) {
+  for (;;) {
+    let c = ''; for (let i = 0; i < 6; i++) c += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+    if (!rooms[c]) return c;
+  }
+}
+
+function createApp(opts = {}) {
+  const store = opts.store || createStore();
+  const now = opts.now || (() => Date.now());
+  let rooms = {};
+  const sockets = new Map(); // ws -> {code, slot}
+  const dirty = new Set();
+  let saveTimer = null;
+  const hits = new Map(); // rate limiting: key -> [timestamps]
+
+  function limited(key, max, windowMs) {
+    const t = Date.now(); const arr = (hits.get(key) || []).filter((x) => t - x < windowMs);
+    arr.push(t); hits.set(key, arr);
+    return arr.length > max;
+  }
+
+  // ---------- saving ----------
+  function markDirty(code) {
+    dirty.add(code);
+    if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; flush().catch((e) => console.error('save failed', e.message)); }, 400);
+  }
+  async function flush() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    const codes = [...dirty]; dirty.clear();
+    if (!codes.length) return;
+    try {
+      if (store.kind === 'file') await store.saveAll(rooms);
+      else for (const c of codes) if (rooms[c]) await store.saveRoom(c, rooms[c]);
+    } catch (e) { codes.forEach((c) => dirty.add(c)); throw e; }
+  }
+
+  // ---------- views ----------
+  const socketsFor = (code) => [...sockets].filter(([, c]) => c.code === code);
+  const isOnline = (code, slot) => socketsFor(code).some(([ws, c]) => c.slot === slot && ws.readyState === 1);
+  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, online, lastSeen: m.lastSeen });
+
+  function viewFor(room, slot) {
+    const p = G.other(slot);
+    const t = now();
+    const v = {
+      code: room.code, slot,
+      me: pub(room.members[slot], true),
+      partner: room.members[p] ? pub(room.members[p], isOnline(room.code, p)) : null,
+      hearts: { sent: room.hearts.sent[slot], received: room.hearts.sent[p], unseen: room.hearts.unseen[slot] },
+      serverTime: t,
+    };
+    if (room.members[p]) {
+      v.daily = G.dailyView(room, slot, t);
+      v.wyr = G.wyrView(room, slot);
+      v.q21 = G.q21View(room, slot);
+      v.ttt = room.games.ttt;
+      v.c4 = room.games.c4;
+      v.rps = G.rpsView(room, slot);
+    }
+    return v;
+  }
+  const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+  function broadcast(room) {
+    for (const [ws, c] of socketsFor(room.code)) send(ws, { t: 'room', room: viewFor(room, c.slot) });
+  }
+
+  // ---------- profile helpers ----------
+  function cleanProfile(m, takenEmoji, takenColor, current) {
+    const name = G.clamp(m.name, 20) || (current ? current.name : 'Me');
+    let emoji = EMOJIS.includes(m.emoji) ? m.emoji : (current ? current.emoji : EMOJIS[0]);
+    let color = COLORS.includes(m.color) ? m.color : (current ? current.color : COLORS[0]);
+    if (emoji === takenEmoji) emoji = EMOJIS.find((e) => e !== takenEmoji);
+    if (color === takenColor) color = COLORS.find((c) => c !== takenColor);
+    return { name, emoji, color };
+  }
+
+  // ---------- message handling ----------
+  function handle(ws, ip, msg) {
+    const ctx = sockets.get(ws) || null;
+    const err = (m) => send(ws, { t: 'err', msg: m });
+    if (!msg || typeof msg.t !== 'string') return;
+    if (msg.t === 'ping') return send(ws, { t: 'pong' });
+
+    if (msg.t === 'create') {
+      if (limited('create:' + ip, 12, 3600e3)) return err('Too many new rooms. Try again later.');
+      if (Object.keys(rooms).length >= 2000) return err('Server is full right now');
+      const code = newCode(rooms);
+      const prof = cleanProfile(msg, null, null, null);
+      const token = crypto.randomBytes(18).toString('hex');
+      const t = now();
+      const room = rooms[code] = {
+        code, created: t, startDate: G.etDate(t),
+        members: { a: { token, ...prof, lastSeen: t }, b: null },
+        hearts: { sent: { a: 0, b: 0 }, unseen: { a: 0, b: 0 } },
+        daily: {}, games: G.initGames('a'),
+      };
+      attach(ws, room, 'a');
+      send(ws, { t: 'joined', code, token });
+      markDirty(code); broadcast(room); return;
+    }
+
+    if (msg.t === 'join') {
+      if (limited('join:' + ip, 30, 600e3)) return err('Too many tries. Wait a few minutes.');
+      const code = G.clamp(msg.code, 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const room = rooms[code];
+      if (!room) return err("Hmm, that code doesn't match a room. Check the letters?");
+      if (room.members.b) return err('That room already has two people in it.');
+      const prof = cleanProfile(msg, room.members.a.emoji, room.members.a.color, null);
+      const token = crypto.randomBytes(18).toString('hex');
+      room.members.b = { token, ...prof, lastSeen: now() };
+      attach(ws, room, 'b');
+      send(ws, { t: 'joined', code, token });
+      markDirty(code); broadcast(room); return;
+    }
+
+    if (msg.t === 'resume') {
+      if (limited('resume:' + ip, 60, 600e3)) return err('Too many tries');
+      const code = G.clamp(msg.code, 8).toUpperCase();
+      const room = rooms[code];
+      const token = String(msg.token || '');
+      let slot = null;
+      if (room) for (const s of ['a', 'b']) {
+        const m = room.members[s];
+        if (m && m.token.length === token.length && crypto.timingSafeEqual(Buffer.from(m.token), Buffer.from(token))) slot = s;
+      }
+      if (!slot) return send(ws, { t: 'gone' });
+      attach(ws, room, slot);
+      room.members[slot].lastSeen = now();
+      markDirty(code); broadcast(room); return;
+    }
+
+    if (!ctx) return err('Not in a room');
+    const room = rooms[ctx.code]; if (!room) return err('Room not found');
+    const slot = ctx.slot; const t = now();
+    room.members[slot].lastSeen = t;
+    let e = null; let changed = true;
+
+    switch (msg.t.split('.')[0]) {
+      case 'profile': {
+        const o = room.members[G.other(slot)];
+        Object.assign(room.members[slot], cleanProfile(msg, o && o.emoji, o && o.color, room.members[slot]));
+        break;
+      }
+      case 'heart':
+        if (!room.members[G.other(slot)]) { e = 'Your person has not joined yet'; break; }
+        if (msg.t === 'heart') {
+          if (limited('heart:' + room.code + slot, 20, 60e3)) { e = 'Easy, tiger. Lots of love already sent!'; break; }
+          room.hearts.sent[slot]++; room.hearts.unseen[G.other(slot)]++;
+        } else if (msg.t === 'heart.seen') room.hearts.unseen[slot] = 0;
+        break;
+      case 'sync': break;
+      default: {
+        if (!room.members.b) { e = 'Waiting for your person to join'; break; }
+        if (msg.t === 'daily.lock') e = G.dailyLock(room, slot, msg, t);
+        else if (msg.t === 'wyr.pick') e = G.wyrPick(room, slot, msg);
+        else if (msg.t === 'wyr.next') G.wyrNext(room.games.wyr);
+        else if (msg.t.startsWith('q21.')) e = G.q21(room, slot, msg);
+        else if (msg.t.startsWith('ttt.')) e = G.ttt(room, slot, msg);
+        else if (msg.t.startsWith('c4.')) e = G.c4(room, slot, msg);
+        else if (msg.t.startsWith('rps.')) e = G.rps(room, slot, msg);
+        else { e = 'Unknown action'; changed = false; }
+      }
+    }
+    if (e) { err(e); send(ws, { t: 'room', room: viewFor(room, slot) }); return; }
+    if (changed) { markDirty(room.code); broadcast(room); }
+  }
+
+  function attach(ws, room, slot) {
+    sockets.set(ws, { code: room.code, slot });
+  }
+
+  // ---------- http ----------
+  const server = http.createServer((req, res) => {
+    const headers = {
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+    };
+    let url; try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
+    if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+    let p = decodeURIComponent(url.pathname);
+    if (p === '/') p = '/index.html';
+    const file = path.normalize(path.join(PUBLIC, p));
+    if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+    fs.readFile(file, (err, buf) => {
+      if (err) { // single-page app: any unknown path opens the app
+        return fs.readFile(path.join(PUBLIC, 'index.html'), (e2, b2) => {
+          if (e2) { res.writeHead(404); return res.end('Not found'); }
+          res.writeHead(200, { ...headers, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(b2);
+        });
+      }
+      const ext = path.extname(file);
+      const noCache = ext === '.html' || path.basename(file) === 'sw.js' || ext === '.js' || ext === '.css' || ext === '.webmanifest';
+      res.writeHead(200, { ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': noCache ? 'no-cache' : 'public, max-age=86400' });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+    });
+  });
+
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024 });
+  wss.on('connection', (ws, req) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('message', (data) => {
+      let msg; try { msg = JSON.parse(data.toString()); } catch { return; }
+      try { handle(ws, ip, msg); } catch (e) { console.error('handler error', e); send(ws, { t: 'err', msg: 'Something went wrong' }); }
+    });
+    ws.on('close', () => {
+      const c = sockets.get(ws); sockets.delete(ws);
+      if (c && rooms[c.code]) {
+        const room = rooms[c.code];
+        if (!isOnline(c.code, c.slot)) room.members[c.slot].lastSeen = now();
+        markDirty(c.code); broadcast(room);
+      }
+    });
+    ws.on('error', () => {});
+  });
+  const hb = setInterval(() => {
+    for (const ws of wss.clients) { if (!ws.isAlive) { ws.terminate(); continue; } ws.isAlive = false; try { ws.ping(); } catch {} }
+  }, 25000);
+  hb.unref();
+
+  return {
+    server, rooms: () => rooms, flush,
+    async start(port, host) {
+      await store.init();
+      rooms = await store.loadAll();
+      await new Promise((r) => server.listen(port, host, r));
+      return server.address().port;
+    },
+    async close() {
+      clearInterval(hb);
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise((r) => server.close(r));
+      await flush().catch(() => {});
+      await store.close();
+    },
+    storeKind: store.kind,
+  };
+}
+
+module.exports = { createApp, EMOJIS, COLORS };
+
+if (require.main === module) {
+  const app = createApp();
+  const port = Number(process.env.PORT) || 3000;
+  app.start(port, '0.0.0.0').then((p) => console.log(`Our Room running on port ${p} (storage: ${app.storeKind})`));
+  const bye = async () => { try { await app.close(); } finally { process.exit(0); } };
+  process.on('SIGTERM', bye); process.on('SIGINT', bye);
+}

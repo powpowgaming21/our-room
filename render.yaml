@@ -1,0 +1,19 @@
+# Optional: lets Render rebuild the whole thing (web service + database) from this repo in one click.
+services:
+  - type: web
+    name: our-room
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: our-room-db
+          property: connectionString
+databases:
+  - name: our-room-db
+    plan: free
+    region: virginia
