@@ -52,6 +52,12 @@ function fileStore(dir) {
       return readChat().rows.slice().sort((a, b) => a.id - b.id).map((r) => ({ ...mapMsg(r), code: r.code }));
     },
     async resetMessageSeq() {},
+    async deleteRoom(code) {
+      const all = readRooms(); delete all[code]; writeJson(file, all);
+      const data = readChat();
+      data.rows = data.rows.filter((r) => r.code !== code);
+      writeJson(chatFile, data);
+    },
     async close() {},
   };
 }
@@ -120,6 +126,10 @@ function pgStore(url) {
     },
     async resetMessageSeq() {
       await pool.query(`SELECT setval(pg_get_serial_sequence('messages', 'id'), GREATEST((SELECT COALESCE(MAX(id), 1) FROM messages), 1))`);
+    },
+    async deleteRoom(code) {
+      await pool.query('DELETE FROM messages WHERE code = $1', [code]);
+      await pool.query('DELETE FROM rooms WHERE code = $1', [code]);
     },
     async close() { await pool.end(); },
   };

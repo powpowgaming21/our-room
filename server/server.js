@@ -270,6 +270,21 @@ function createApp(opts = {}) {
   return {
     server, rooms: () => rooms, flush,
     async start(port, host) {
+      if (process.env.MIGRATE_TO && process.env.DATABASE_URL) {
+        const { migrate, deleteSmokeRooms } = require('../tools/migrate');
+        const result = await migrate(process.env.DATABASE_URL, process.env.MIGRATE_TO);
+        const match = result.rooms === result.destRooms && result.messages === result.destMessages;
+        console.log('migrate: source rooms=' + result.rooms + ' messages=' + result.messages);
+        console.log('migrate: dest rooms=' + result.destRooms + ' messages=' + result.destMessages + ' counts_match=' + match);
+        const smoke = result.summaries.filter((x) => x.smoke).length;
+        const kept = result.summaries.length - smoke;
+        console.log('migrate: rooms_kept=' + kept + ' smoke_rooms=' + smoke);
+        if (!match) throw new Error('migrate count mismatch');
+        if (process.env.MIGRATE_CLEAN_SMOKE === '1') {
+          const removed = await deleteSmokeRooms(process.env.MIGRATE_TO);
+          console.log('migrate: removed ' + removed + ' smoke test room(s) from destination');
+        }
+      }
       await store.init();
       rooms = await store.loadAll();
       for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; }
@@ -292,7 +307,17 @@ module.exports = { createApp, EMOJIS, COLORS };
 if (require.main === module) {
   const app = createApp();
   const port = Number(process.env.PORT) || 3000;
-  app.start(port, '0.0.0.0').then((p) => console.log(`Our Room running on port ${p} (storage: ${app.storeKind})`));
+  app.start(port, '0.0.0.0').then((p) => {
+    let where = app.storeKind;
+    if (process.env.DATABASE_URL) {
+      try {
+        const host = new URL(process.env.DATABASE_URL).hostname;
+        if (host.endsWith('neon.tech')) where = 'postgres (neon.tech)';
+        else if (host.includes('render.com') || /^dpg-/.test(host)) where = 'postgres (render)';
+      } catch {}
+    }
+    console.log(`Our Room running on port ${p} (storage: ${where})`);
+  });
   const bye = async () => { try { await app.close(); } finally { process.exit(0); } };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);
 }
