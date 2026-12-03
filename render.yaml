@@ -1,4 +1,6 @@
-# Optional: lets Render rebuild the whole thing (web service + database) from this repo in one click.
+# Lets Render build the web service from this repo.
+# It expects a Postgres named "our-room-db" to already exist in the same Render workspace
+# (create it first in the dashboard: New > Postgres > name our-room-db, region Virginia).
 services:
   - type: web
     name: our-room
@@ -9,11 +11,9 @@ services:
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: DATABASE_URL
         fromDatabase:
           name: our-room-db
           property: connectionString
-databases:
-  - name: our-room-db
-    plan: free
-    region: virginia
