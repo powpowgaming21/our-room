@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const G = require('./games');
+const G2 = require('./games2');
 const { createStore } = require('./store');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -76,6 +77,8 @@ function createApp(opts = {}) {
       v.ttt = room.games.ttt;
       v.c4 = room.games.c4;
       v.rps = G.rpsView(room, slot);
+      Object.assign(v, G2.views(room, slot));
+      v.stats = G2.stats(room);
       v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0 };
     }
     return v;
@@ -115,6 +118,7 @@ function createApp(opts = {}) {
         hearts: { sent: { a: 0, b: 0 }, unseen: { a: 0, b: 0 } },
         daily: {}, games: G.initGames('a'), chatUnseen: { a: 0, b: 0 },
       };
+      G2.ensureGames(room);
       attach(ws, room, 'a');
       send(ws, { t: 'joined', code, token });
       markDirty(code); broadcast(room); return;
@@ -165,7 +169,6 @@ function createApp(opts = {}) {
       case 'heart':
         if (!room.members[G.other(slot)]) { e = 'Your person has not joined yet'; break; }
         if (msg.t === 'heart') {
-          if (limited('heart:' + room.code + slot, 20, 60e3)) { e = 'Easy, tiger. Lots of love already sent!'; break; }
           room.hearts.sent[slot]++; room.hearts.unseen[G.other(slot)]++;
         } else if (msg.t === 'heart.seen') room.hearts.unseen[slot] = 0;
         break;
@@ -205,6 +208,7 @@ function createApp(opts = {}) {
         else if (msg.t.startsWith('ttt.')) e = G.ttt(room, slot, msg);
         else if (msg.t.startsWith('c4.')) e = G.c4(room, slot, msg);
         else if (msg.t.startsWith('rps.')) e = G.rps(room, slot, msg);
+        else if (G2.PREFIX[msg.t.split('.')[0]]) e = G2.handle(room, slot, msg);
         else { e = 'Unknown action'; changed = false; }
       }
     }
@@ -291,7 +295,7 @@ function createApp(opts = {}) {
       }
       await store.init();
       rooms = await store.loadAll();
-      for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; }
+      for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; G2.ensureGames(r); }
       await new Promise((r) => server.listen(port, host, r));
       return server.address().port;
     },

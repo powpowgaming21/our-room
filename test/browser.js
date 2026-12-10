@@ -58,6 +58,9 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
 
   // typing is not disturbed by incoming updates (21Q)
   await clickText(A, '←'); await clickText(B, '←');
+  assert(!(await text(A)).includes('Tic tac toe')); ok('home no longer lists every game');
+  await clickText(A, 'Games', '.tab'); await clickText(B, 'Games', '.tab');
+  await waitText(A, 'Play together'); await shot(A, '05b-games-tab'); ok('Games tab lists the games');
   await clickText(A, '21 Questions'); await clickText(B, '21 Questions');
   await waitText(A, 'Think of something'); await A.type('#q-secret', 'The moon'); await shot(A, '06-21q-setup');
   await clickText(A, 'I’m ready'); await waitText(B, 'Question 1 of 21');
@@ -99,6 +102,7 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
 
   // hearts
   await clickText(B, '←'); await clickText(A, '←');
+  await clickText(B, 'Home', '.tab'); await clickText(A, 'Home', '.tab');
   const before = await A.evaluate(() => window.__ourRoom.room.hearts.received);
   await clickText(B, 'Thinking of you'); await sleep(500);
   assert(await A.evaluate(() => document.querySelectorAll('.fl').length) > 0 || (await text(A)).includes('thinking of you')); ok('heart appears on A’s phone');
@@ -122,8 +126,114 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
   const timeOk = await A.evaluate(() => /[0-9]/.test(document.querySelector('.bubble .meta').textContent));
   assert(timeOk); ok('bubbles show a sent time');
   await shot(A, '18-chat');
+
+  // ================= new games through the UI =================
+  const R = () => app.rooms()[code];
+  const tap = async (p, sel, i = 0) => { await p.evaluate((sel, i) => { const el = document.querySelectorAll(sel)[i]; if (!el) throw new Error('missing ' + sel + '[' + i + ']'); el.click(); }, sel, i); await sleep(160); };
+  const openGame = async (p, name) => { await clickText(p, 'Games', '.tab'); await clickText(p, name, '.tile'); };
+  const backToGames = async (p) => { await clickText(p, '←'); };
+  await clickText(A, '←'); await clickText(B, '←');
+  const hb = await B.evaluate(() => window.__ourRoom.room.hearts.received);
+  for (let k = 0; k < 10; k++) await A.evaluate(() => document.querySelector('.heart').click()); // tap tap tap: no cooldown
+  await sleep(600);
+  assert(await B.evaluate(() => window.__ourRoom.room.hearts.received) === hb + 10); ok('10 rapid heart taps all delivered (no cooldown)');
+
+  // wordle duel
+  await openGame(A, 'Wordle duel'); await openGame(B, 'Wordle duel');
+  const ww = R().games.wd.word; const typeWord = async (p, w) => { for (const l of w) await clickText(p, l.toUpperCase(), '.k'); await clickText(p, 'Enter', '.k'); };
+  const wrong = ww === 'about' ? 'above' : 'about';
+  await typeWord(A, wrong); await typeWord(A, ww); await waitText(A, 'Waiting for Kit');
+  assert(await B.evaluate(() => document.querySelectorAll('.wpartner .wrow.sm').length) === 2); ok('wordle: B sees A’s two colour rows');
+  await shot(B, '20-wordle');
+  for (let k = 0; k < 6; k++) await typeWord(B, wrong);
+  await waitText(A, 'You win'); await waitText(B, ww.toUpperCase()); ok('wordle round finished on both phones');
+  await shot(A, '21-wordle-done'); await backToGames(A); await backToGames(B);
+
+  // hangman
+  await clickText(A, 'Hangman', '.tile'); await clickText(B, 'Hangman', '.tile');
+  await waitText(A, 'Pick a secret word'); await A.type('#hm-secret', 'sweet pea'); await clickText(A, 'Lock it in');
+  await waitText(B, 'A'); assert(!(await B.content()).includes('sweet pea'));
+  for (const l of 'SWETPA') await clickText(B, l, '.letters .k');
+  await waitText(B, 'got it'); await shot(B, '22-hangman'); ok('hangman: guessed via letter buttons');
+  await backToGames(A); await backToGames(B);
+
+  // memory
+  await clickText(A, 'Memory match', '.tile'); await clickText(B, 'Memory match', '.tile');
+  const deck = R().games.mm.deck; const mt = R().games.mm.turn; const MP = mt === 'a' ? A : B;
+  const j = deck.findIndex((f, k) => k > 0 && f === deck[0]);
+  await tap(MP, '.card-m', 0); await tap(MP, '.card-m', j);
+  const x1 = deck.findIndex((f, k) => !R().games.mm.matched[k]); const y1 = deck.findIndex((f, k) => !R().games.mm.matched[k] && f !== deck[x1]);
+  await tap(MP, '.card-m', x1); await tap(MP, '.card-m', y1);
+  await sleep(200); await shot(A, '23-memory');
+  assert(R().games.mm.pairs[mt] === 1 && R().games.mm.turn !== mt); ok('memory: a match, then a miss passes the turn');
+  await backToGames(A); await backToGames(B);
+
+  // battleship
+  await clickText(A, 'Battleship', '.tile'); await clickText(B, 'Battleship', '.tile');
+  await clickText(A, 'Shuffle'); await clickText(A, 'Ready'); await clickText(B, 'Ready');
+  await waitText(A, 'waters'); const bt = R().games.bs.turn; const BF = bt === 'a' ? A : B, BO = BF === A ? B : A;
+  const target = R().games.bs.ships[bt === 'a' ? 'b' : 'a'][0][0];
+  await tap(BF, '.bsg.target .bc', target); await waitText(BF, 'hit 💥');
+  await tap(BO, '.bsg.target .bc', 0); await sleep(200);
+  await shot(A, '24-battleship'); ok('battleship: shots and hits sync');
+  await backToGames(A); await backToGames(B);
+
+  // dots and boxes
+  await clickText(A, 'Dots and boxes', '.tile'); await clickText(B, 'Dots and boxes', '.tile');
+  let dtA = R().games.db.turn === 'a';
+  for (let k = 0; k < 6; k++) { const P0 = R().games.db.turn === 'a' ? A : B; await tap(P0, '.dbl:not(:disabled)', 0); }
+  void dtA; await shot(A, '25-dots'); assert(R().games.db.h.filter(Boolean).length + R().games.db.v.filter(Boolean).length === 6); ok('dots and boxes: lines drawn from both phones');
+  await backToGames(A); await backToGames(B);
+
+  // checkers
+  await clickText(A, 'Checkers', '.tile'); await clickText(B, 'Checkers', '.tile');
+  const cturn = R().games.ck.turn; const CP = cturn === 'a' ? A : B;
+  const mv = R().games.ck; const legal = require('../server/games2').ckMoves(mv.board, cturn, null)[0];
+  await CP.evaluate((f) => document.querySelector('.sq[aria-label="square ' + f + '"]').click(), legal[0]); await sleep(150);
+  assert(await CP.evaluate(() => document.querySelectorAll('.sq.tgt').length) >= 1);
+  await CP.evaluate((t) => document.querySelector('.sq[aria-label="square ' + t + '"]').click(), legal[1]); await sleep(250);
+  assert(R().games.ck.board[legal[1]] && R().games.ck.turn !== cturn); ok('checkers: tap piece, tap target, move syncs');
+  await shot(B, '26-checkers-b-view'); await backToGames(A); await backToGames(B);
+
+  // draw and guess
+  await clickText(A, 'Draw and guess', '.tile'); await clickText(B, 'Draw and guess', '.tile');
+  const drawer = R().games.dg.drawer === 'a' ? A : B; const guesser = drawer === A ? B : A;
+  const box = await drawer.evaluate(() => { const b = document.getElementById('dg-canvas').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width }; });
+  await drawer.mouse.move(box.x + 40, box.y + 40); await drawer.mouse.down();
+  for (let k = 1; k <= 20; k++) await drawer.mouse.move(box.x + 40 + k * 12, box.y + 40 + Math.sin(k / 3) * 60 + k * 6);
+  await drawer.mouse.up(); await sleep(400);
+  assert(R().games.dg.strokes.length >= 1); ok('draw: a finger stroke reaches the server');
+  const ink = await guesser.evaluate(() => { const c = document.getElementById('dg-canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i] < 250 || d[i + 1] < 240) n++; return n; });
+  assert(ink > 20); ok('draw: guesser’s canvas shows the ink (' + ink + ' px sampled)');
+  await shot(guesser, '27-draw-guesser'); await shot(drawer, '27b-draw-drawer');
+  await guesser.type('#dg-guess', R().games.dg.word); await clickText(guesser, 'Guess');
+  await waitText(drawer, 'guessed it'); ok('draw: correct guess ends the round');
+  await backToGames(A); await backToGames(B);
+
+  // trivia
+  await clickText(A, 'Trivia about us', '.tile'); await clickText(B, 'Trivia about us', '.tile');
+  await A.type('#tv-ans', 'Tacos'); await clickText(A, 'Lock in'); await B.type('#tv-ans', 'Tacos'); await clickText(B, 'Lock in');
+  const subjP = R().games.tv.subject === 'a' ? A : B;
+  await waitText(subjP, 'get it right'); await clickText(subjP, 'Yes!'); await waitText(A, 'Nailed it'); await shot(A, '28-trivia'); ok('trivia: lock, reveal, judge');
+  await backToGames(A); await backToGames(B);
+
+  // truth or dare
+  await clickText(A, 'Truth or dare', '.tile'); await clickText(B, 'Truth or dare', '.tile');
+  const tdP = R().games.td.turn === 'a' ? A : B; const tdO = tdP === A ? B : A;
+  await clickText(tdP, 'Truth', '.tdbtn'); await waitText(tdO, 'Truth for'); await shot(tdO, '29-truth'); await clickText(tdP, 'Done'); ok('truth or dare: card shown to both, done passes turn');
+  await backToGames(A); await backToGames(B);
+
+  // most likely
+  await clickText(A, 'Most likely to', '.tile'); await clickText(B, 'Most likely to', '.tile');
+  await tap(A, '.mlopt', 0); await tap(B, '.mlopt', 1); await waitText(A, 'You agree'); await shot(A, '30-most-likely'); ok('most likely: agree when both point at the same person');
+
+  // stats tab
+  await clickText(A, '←'); await clickText(A, 'Stats', '.tab'); await waitText(A, 'Our stats');
+  const stTxt = await text(A); assert(stTxt.includes('Hearts sent') && stTxt.includes('Wordle duel') && stTxt.includes('Hangman')); ok('stats tab shows hearts and game records');
+  await shot(A, '31-stats');
+  console.log('STATS_TEXT:\n' + stTxt.split('\n').slice(0, 60).join(' | '));
+  await clickText(A, 'Home', '.tab'); await clickText(B, '←'); await clickText(B, 'Home', '.tab');
   const errs = [...A.errors, ...B.errors]; assert(errs.length === 0, 'page errors: ' + errs.join(' | ')); ok('no console/page errors');
-  await clickText(B, '←'); await clickText(A, '←');
   // reload resumes
   await B.reload(); await waitText(B, 'Kit & Marc'); ok('reload drops B straight back into the room');
   await shot(B, '15-home-after-reload');

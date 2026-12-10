@@ -6,6 +6,7 @@ const WebSocket = require('ws');
 const { createApp } = require('../server/server');
 const { fileStore } = require('../server/store');
 const G = require('../server/games');
+const G2 = require('../server/games2');
 
 let passed = 0;
 const ok = (name) => { passed++; console.log('  ✓ ' + name); };
@@ -161,6 +162,166 @@ class Phone {
   await A.send({ t: 'rps.next' }); await B.send({ t: 'rps.next' });
   assert(!A.room.rps.revealed && A.room.rps.mine === null); ok('next round');
 
+  // ================= new games =================
+  const R = () => app.rooms()[A.code];
+  console.log('Wordle duel');
+  const word = R().games.wd.word;
+  assert(!A.raw().includes('"word":"' + word + '"') && A.room.wd.word === null); ok('secret word never sent before the round ends');
+  assert(G2.wdScore('sleep', 'speed') === 'gbggy' && G2.wdScore('aabbb', 'xaaxx') === 'ygbbb' && G2.wdScore('eeexx', 'abcde') === 'ybbbb'); ok('green/yellow scoring handles repeated letters');
+  await A.send({ t: 'wd.guess', word: 'abc' }); assert(A.errs.pop() === 'Guesses need 5 letters'); ok('short guess rejected');
+  const wrongW = word === 'about' ? 'above' : 'about';
+  await A.send({ t: 'wd.guess', word: wrongW }); await A.send({ t: 'wd.guess', word });
+  assert(A.room.wd.myDone && B.room.wd.partnerDone && B.room.wd.partner.length === 2 && B.room.wd.partner[0].w === null); ok('B sees A’s colours only, not letters');
+  for (let k = 0; k < 6; k++) await B.send({ t: 'wd.guess', word: wrongW });
+  assert(A.room.wd.result === 'a' && A.room.wd.word === word && A.room.wd.score.a === 1 && B.room.wd.partner[0].w === wrongW); ok('A wins in 2; word + letters revealed at end');
+  await B.send({ t: 'wd.next' }); assert(A.room.wd.round === 2 && !A.room.wd.result && A.room.wd.mine.length === 0); ok('new word round');
+
+  console.log('Hangman');
+  await B.send({ t: 'hm.set', text: 'nope' }); assert(B.errs.pop() === 'Not now'); ok('only the setter can set the word');
+  await A.send({ t: 'hm.set', text: 'Big Hug' });
+  assert(B.room.hm.secret === null && B.room.hm.masked === '___ ___' && !B.raw().includes('big hug')); ok('guesser sees only blanks');
+  for (const l of ['b', 'z', 'i', 'g', 'h']) await B.send({ t: 'hm.guess', l });
+  assert(B.room.hm.wrong === 1 && B.room.hm.masked === 'big h_g'); ok('letters reveal, wrong letters cost a heart');
+  await B.send({ t: 'hm.guess', l: 'b' }); assert(B.errs.pop() === 'Already tried that one');
+  await B.send({ t: 'hm.guess', l: 'u' });
+  assert(A.room.hm.phase === 'done' && A.room.hm.outcome === 'guesser' && A.room.hm.score.b === 1); ok('solved → guesser scores');
+  await A.send({ t: 'hm.next' }); assert(A.room.hm.iAmSetter === false && B.room.hm.iAmSetter === true); ok('roles swap');
+  await B.send({ t: 'hm.set', text: 'xy' });
+  for (const l of 'abcdef') await A.send({ t: 'hm.guess', l });
+  assert(A.room.hm.outcome === 'setter' && A.room.hm.secret === 'xy' && A.room.hm.score.b === 2); ok('6 misses → setter wins, word revealed');
+
+  console.log('Memory match');
+  const deck = R().games.mm.deck;
+  assert(A.room.mm.cards.every((c) => c.face === null) && !A.raw().includes('"deck"')); ok('face-down cards never sent');
+  const pairOf = (i) => deck.findIndex((f, j) => j !== i && f === deck[i]);
+  const notPair = (i) => deck.findIndex((f, j) => j !== i && f !== deck[i]);
+  await B.send({ t: 'mm.flip', i: 0 }); assert(B.errs.pop() === 'Not your turn');
+  await A.send({ t: 'mm.flip', i: 0 }); await A.send({ t: 'mm.flip', i: pairOf(0) });
+  assert(A.room.mm.pairs.a === 1 && A.room.mm.turn === 'a'); ok('match keeps the turn');
+  const x1 = deck.findIndex((f, j) => !R().games.mm.matched[j]); const y1 = deck.findIndex((f, j) => !R().games.mm.matched[j] && f !== deck[x1]);
+  await A.send({ t: 'mm.flip', i: x1 }); await A.send({ t: 'mm.flip', i: y1 });
+  assert(B.room.mm.turn === 'b' && B.room.mm.miss && B.room.mm.cards[x1].face === deck[x1]); ok('miss: both cards shown to partner, turn passes');
+  // finish the board: B takes every remaining pair
+  const done = new Set();
+  for (let i = 0; i < 16; i++) { if (R().games.mm.matched[i] || done.has(i)) continue; const j = pairOf(i); done.add(i); done.add(j); await B.send({ t: 'mm.flip', i }); await B.send({ t: 'mm.flip', i: j }); }
+  assert(A.room.mm.winner === 'b' && A.room.mm.pairs.b === 7 && A.room.mm.score.b === 1); ok('board cleared, most pairs wins');
+  void notPair;
+  await A.send({ t: 'mm.again' }); assert(!A.room.mm.winner && A.room.mm.turn === 'b'); ok('rematch alternates starter');
+
+  console.log('Battleship');
+  const shipsB = R().games.bs.ships.b.flat(); const shipsA = R().games.bs.ships.a.flat();
+  assert(G2.bsPlace().flat().length === 12 && new Set(G2.bsPlace().flat()).size === 12); ok('random fleet has 12 unique squares');
+  assert(A.room.bs.theirShipsShown.length === 0 && !A.raw().includes(JSON.stringify(R().games.bs.ships.b))); ok('enemy fleet hidden');
+  await A.send({ t: 'bs.fire', i: 0 }); assert(A.errs.pop() === 'Not now'); ok('no firing before both ready');
+  await A.send({ t: 'bs.shuffle' }); await A.send({ t: 'bs.ready' }); await B.send({ t: 'bs.ready' });
+  assert(A.room.bs.phase === 'play' && A.room.bs.turn === 'a'); ok('both ready → play');
+  const fleetA = R().games.bs.ships.a.flat();
+  const water = (cells) => [...Array(49).keys()].filter((i) => !cells.includes(i));
+  const wA = water(fleetA); let wi = 0;
+  for (let k = 0; k < shipsB.length; k++) {
+    await A.send({ t: 'bs.fire', i: shipsB[k] });
+    if (k < shipsB.length - 1) await B.send({ t: 'bs.fire', i: wA[wi++] });
+  }
+  void shipsA;
+  assert(A.room.bs.winner === 'a' && B.room.bs.theirShipsShown.length === 4 && A.room.bs.score.a === 1); ok('sinking every ship wins; fleets revealed at the end');
+  await A.send({ t: 'bs.fire', i: 48 }); assert(A.errs.pop() === 'Not now');
+  await B.send({ t: 'bs.again' }); assert(A.room.bs.phase === 'setup' && !A.room.bs.myReady); ok('rematch goes back to setup');
+
+  console.log('Dots and boxes');
+  // A draws top + left of box 0; B draws something far away; A closes box 0 with bottom + right
+  await A.send({ t: 'db.line', k: 'h', i: 0 }); await B.send({ t: 'db.line', k: 'h', i: 19 });
+  await A.send({ t: 'db.line', k: 'v', i: 0 }); await B.send({ t: 'db.line', k: 'v', i: 19 });
+  await A.send({ t: 'db.line', k: 'h', i: 4 }); await B.send({ t: 'db.line', k: 'h', i: 4 }); assert(B.errs.pop() === 'That line is taken');
+  await B.send({ t: 'db.line', k: 'v', i: 1 });
+  assert(A.room.db.boxes[0] === 'b' && A.room.db.turn === 'b' && A.room.db.count.b === 1); ok('closing a box claims it and gives another turn');
+  // fill the rest of the board (whoever's turn it is draws the next free line)
+  for (let guard = 0; guard < 60 && !R().games.db.winner; guard++) {
+    const gd = R().games.db; const who = gd.turn === 'a' ? A : B;
+    const hi = gd.h.findIndex((x) => !x); if (hi >= 0) await who.send({ t: 'db.line', k: 'h', i: hi }); else await who.send({ t: 'db.line', k: 'v', i: gd.v.findIndex((x) => !x) });
+  }
+  const dbg = R().games.db; assert(dbg.winner && dbg.count.a + dbg.count.b === 16 && (dbg.score.a + dbg.score.b + dbg.score.d) === 1); ok('full board finishes with a winner (' + dbg.count.a + '–' + dbg.count.b + ')');
+
+  console.log('Checkers');
+  assert(A.room.ck.moves.length === 7 && A.room.ck.board.filter((x) => x === 'a').length === 12); ok('12 pieces each, 7 opening moves');
+  await B.send({ t: 'ck.move', from: 21, to: 28 }); assert(B.errs.pop() === 'Not your turn');
+  await A.send({ t: 'ck.move', from: 40, to: 32 }); assert(A.errs.pop() === 'That move is not allowed'); ok('illegal move rejected');
+  // set up a forced double jump by hand
+  const ckState = R().games.ck; ckState.board = Array(64).fill(null);
+  ckState.board[46] = 'a'; ckState.board[37] = 'b'; ckState.board[21] = 'b'; ckState.board[1] = 'b';
+  await A.send({ t: 'sync' });
+  assert(JSON.stringify(A.room.ck.moves) === '[[46,28]]'); ok('capture is mandatory when available');
+  await A.send({ t: 'ck.move', from: 46, to: 28 });
+  assert(A.room.ck.turn === 'a' && A.room.ck.chain === 28 && A.room.ck.board[37] === null); ok('multi-jump: same piece must keep jumping');
+  await A.send({ t: 'ck.move', from: 28, to: 14 });
+  assert(A.room.ck.board[21] === null && A.room.ck.turn === 'b'); ok('second jump done, turn passes');
+  // b: piece at 1 must move; put a's piece to be crowned
+  await B.send({ t: 'ck.move', from: 1, to: 10 }); assert(B.errs.length === 0 || B.errs.pop() !== 'Not your turn');
+  const st = R().games.ck; if (!st.winner) { st.board = Array(64).fill(null); st.board[10] = 'a'; st.board[55] = 'b'; st.turn = 'a'; st.chain = null; }
+  await A.send({ t: 'ck.move', from: 10, to: 1 }); assert(R().games.ck.board[1] === 'A'); ok('reaching the far row crowns a king');
+  await B.send({ t: 'ck.resign' }); assert(A.room.ck.winner === 'a' && A.room.ck.score.a >= 1); ok('resign gives the win');
+  await A.send({ t: 'ck.again' }); assert(!A.room.ck.winner && A.room.ck.turn === 'b'); ok('rematch');
+
+  console.log('Draw and guess');
+  const dw = R().games.dg.word;
+  assert(A.room.dg.iAmDrawer && A.room.dg.word === dw && B.room.dg.word === null && !B.raw().includes('"word":"' + dw + '"')); ok('only the drawer sees the word');
+  await A.send({ t: 'dg.stroke', pts: [10, 10, 500, 500, 900, 100], c: '#ff8a7a', w: 8 });
+  await B.send({ t: 'dg.stroke', pts: [1, 1, 2, 2] }); assert(B.errs.pop() === 'Not now');
+  assert(B.room.dg.strokes.length === 1 && B.room.dg.strokes[0].pts.length === 6); ok('strokes sync live to the guesser');
+  await A.send({ t: 'dg.stroke', pts: [1, 2, 3], c: 'red' }); assert(A.errs.pop() === 'Bad stroke');
+  await A.send({ t: 'dg.undo' }); assert(B.room.dg.strokes.length === 0); ok('undo');
+  await B.send({ t: 'dg.guess', text: 'definitely-wrong' }); assert(B.room.dg.phase === 'draw' && B.room.dg.guesses.length === 1);
+  await B.send({ t: 'dg.guess', text: dw.toUpperCase() + '!' });
+  assert(A.room.dg.phase === 'done' && A.room.dg.outcome === 'got' && A.room.dg.score.b === 1); ok('correct guess (any case/punctuation) ends round');
+  await A.send({ t: 'dg.next' }); assert(B.room.dg.iAmDrawer && !A.room.dg.iAmDrawer); ok('roles swap');
+  const big = Array.from({ length: 600 }, (_, i) => i % 1000);
+  const len = JSON.stringify({ t: 'dg.stroke', pts: big.map(() => 1000), c: '#ff8a7a', w: 32 }).length; assert(len < 8 * 1024); ok('largest stroke message fits the 8 KB limit (' + len + ' bytes)');
+
+  console.log('Trivia about each other');
+  const subj = R().games.tv.subject; const S1 = subj === 'a' ? A : B, S2 = subj === 'a' ? B : A;
+  await S2.send({ t: 'tv.answer', text: 'Pizza GUESS-123' });
+  assert(S1.room.tv.partnerLocked && S1.room.tv.partnerAnswer === null && !S1.raw().includes('GUESS-123')); ok('answers hidden until both lock in');
+  await S2.send({ t: 'tv.judge', ok: true }); assert(S2.errs.pop() === 'Only the person it is about can judge');
+  await S1.send({ t: 'tv.answer', text: 'Pizza' });
+  assert(S2.room.tv.both && S2.room.tv.partnerAnswer === 'Pizza'); ok('both revealed');
+  await S1.send({ t: 'tv.judge', ok: true });
+  const gslot = subj === 'a' ? 'b' : 'a';
+  assert(S2.room.tv.score[gslot] === 1 && S2.room.tv.asked[gslot] === 1); ok('subject judges the match → guesser scores');
+  await S1.send({ t: 'tv.next' }); assert(R().games.tv.subject === gslot && !S1.room.tv.both); ok('next question is about the other person');
+
+  console.log('Truth or dare');
+  const T0 = R().games.td.turn === 'a' ? A : B, T1 = T0 === A ? B : A;
+  await T1.send({ t: 'td.pick', kind: 'truth' }); assert(T1.errs.pop() === 'It is not your turn to pick');
+  await T0.send({ t: 'td.pick', kind: 'dare' });
+  const card1 = T1.room.td.card.text; assert(T1.room.td.card.kind === 'dare' && card1); ok('dare card shown to both');
+  await T0.send({ t: 'td.swap' }); assert(T0.room.td.card.text !== card1); ok('swap draws a different card');
+  await T0.send({ t: 'td.done' });
+  const tslot = T0 === A ? 'a' : 'b';
+  assert(A.room.td.count[tslot].dare === 1 && A.room.td.card === null && R().games.td.turn !== tslot); ok('done counts the dare and passes the turn');
+  const P2 = require('../server/prompts');
+  assert(![...P2.TRUTHS, ...P2.DARES].some((t) => /\b(nude|naked|sex|strip)\b/i.test(t))); ok('prompts stay sweet, nothing explicit');
+
+  console.log('Who’s most likely to');
+  await A.send({ t: 'ml.pick', who: 'me' });
+  assert(B.room.ml.partnerPicked && B.room.ml.partnerPick === null); ok('pick hidden until both');
+  await B.send({ t: 'ml.pick', who: 'them' });
+  assert(A.room.ml.revealed && A.room.ml.agreed === true && A.room.ml.partnerPick === 'a' && A.room.ml.stats.agreed === 1); ok('“me” vs “them” compared by person → agree');
+  await A.send({ t: 'ml.next' }); await A.send({ t: 'ml.pick', who: 'me' }); await B.send({ t: 'ml.pick', who: 'me' });
+  assert(B.room.ml.agreed === false && B.room.ml.stats.total === 2); ok('disagree counted');
+
+  console.log('Stats');
+  const sv = A.room.stats; const gm = (n) => sv.games.find((g) => g.name === n);
+  assert(gm('Tic tac toe').played === 2 && gm('Tic tac toe').a === 1 && gm('Tic tac toe').d === 1); ok('tic tac toe record: 2 played, Marc 1 win, 1 draw');
+  assert(gm('Wordle duel').a === 1 && gm('Hangman').b === 2 && gm('Memory match').b === 1 && gm('Battleship').a === 1 && gm('Checkers').played === 1 && gm('Dots and boxes').played === 1); ok('new games feed the record');
+  assert(sv.together.ml.total === 2 && sv.together.ml.agreed === 1 && sv.together.wyr.total >= 1 && sv.daily.both >= 1); ok('together stats (most likely, would you rather, daily) are real counts');
+  assert(sv.together.dares[tslot] === 1 && sv.together.drawGuessed.b === 1); ok('dares and drawings guessed counted per person');
+
+  console.log('Hearts have no cooldown');
+  const h0 = B.room.hearts.sent; const e0 = B.errs.length;
+  for (let k = 0; k < 40; k++) B.ws.send(JSON.stringify({ t: 'heart' }));
+  await sleep(400);
+  assert(B.room.hearts.sent === h0 + 40 && A.room.hearts.unseen === 40 && B.errs.length === e0); ok('40 hearts in a burst all arrive, no “slow down” error');
+  await A.send({ t: 'heart.seen' });
+
   console.log('Hearts, presence');
   await A.send({ t: 'heart' }); await A.send({ t: 'heart' });
   assert(B.room.hearts.unseen === 2 && A.room.hearts.sent === 2); ok('B receives 2 hearts live');
@@ -217,6 +378,16 @@ class Phone {
   await B3.send({ t: 'chat.load' });
   assert(B3.chat.messages.length === 200 && B3.chat.hasMore && B3.chat.messages[B3.chat.messages.length - 1].text === 'n204'); ok('chat history survives a restart');
   B3.close(); await app.close();
+  // a room saved by the old version (no new games) must open fine and keep its scores
+  const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-old-'));
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'rooms.json'), 'utf8'));
+  const oldRoom = saved[A.code]; for (const k of ['wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml']) delete oldRoom.games[k];
+  fs.writeFileSync(path.join(oldDir, 'rooms.json'), JSON.stringify({ [A.code]: oldRoom }));
+  const oldApp = createApp({ store: fileStore(oldDir), now: () => clock }); const oport = await oldApp.start(0, '127.0.0.1');
+  const O = new Phone(oport); await O.connect(); await O.send({ t: 'resume', code: A.code, token: B.token });
+  assert(O.room && O.room.ttt.score.a === 1 && O.room.wd && O.room.ck.moves.length === 7 && O.room.stats.games.find((g) => g.name === 'Tic tac toe').played === 2); ok('room saved before the update opens with old scores kept and new games added');
+  await O.send({ t: 'wd.guess', word: 'hello' }); assert(O.room.wd.mine.length === 1); ok('new games playable in an old room');
+  O.close(); await oldApp.close(); fs.rmSync(oldDir, { recursive: true, force: true });
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-mig-'));
   const from = fileStore(dir), to = fileStore(dest);
   await from.init(); await to.init();

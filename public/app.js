@@ -3,7 +3,8 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat'];
+  const VIEWS = ['home', 'games', 'stats', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
+  const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -153,7 +154,7 @@
     const d = Math.round(s / 86400); return d + (d === 1 ? ' day ago' : ' days ago');
   }
   const avatar = (p, cls) => h('div', { class: 'av ' + (cls || ''), style: '--c:' + p.color }, p.emoji, p.online === undefined ? null : h('i', { class: 'dot' + (p.online ? ' on' : '') }));
-  const back = (title) => h('div', { class: 'top' }, h('button', { class: 'iconbtn', 'aria-label': 'Back', onclick: () => go('home') }, '←'), h('div', { class: 'title' }, title));
+  const back = (title, to) => h('div', { class: 'top' }, h('button', { class: 'iconbtn', 'aria-label': 'Back', onclick: () => go(to || (GAME_VIEWS.includes(view()) ? 'games' : 'home')) }, '←'), h('div', { class: 'title' }, title));
   function field(id, o) {
     const el = h(o.multiline ? 'textarea' : 'input', {
       id, type: o.multiline ? null : 'text', placeholder: o.placeholder || '', maxlength: o.max || 100,
@@ -258,14 +259,7 @@
     else if (d.mine && !d.partnerLocked) dailyMsg = 'Locked in 🔒 Waiting for ' + p.name + '…';
     else if (!d.mine && d.partnerLocked) { dailyMsg = p.name + ' already locked in. Your turn! 💌'; dailyBadge = 'Your turn'; }
     else dailyMsg = 'One question a day. Answers stay hidden until you both lock in.';
-    const mePlay = (slot) => slot === r.slot;
-    const tiles = [
-      { v: 'wyr', e: '🤔', t: 'Would you rather', d: 'Pick in secret, then reveal', b: r.wyr.partnerPicked && !r.wyr.mine ? p.name + ' picked' : (r.wyr.revealed ? null : null) },
-      { v: 'q21', e: '❓', t: '21 Questions', d: 'Guess what they are thinking', b: q21Badge(r) },
-      { v: 'ttt', e: '❌', t: 'Tic tac toe', d: 'Classic, live', b: !r.ttt.winner && mePlay(r.ttt.turn) ? 'Your turn' : null },
-      { v: 'c4', e: '🔴', t: 'Connect 4', d: 'Drop, line up four', b: !r.c4.winner && mePlay(r.c4.turn) ? 'Your turn' : null },
-      { v: 'rps', e: '✂️', t: 'Rock paper scissors', d: 'Shoot together', b: r.rps.partnerPicked && !r.rps.mine ? p.name + ' picked' : null },
-    ];
+    const turns = gameTiles(r).filter((t) => t.b).length;
     return h('div', { class: 'stack' },
       topBar(r),
       h('button', { class: 'heart', onclick: sendHeart },
@@ -282,10 +276,12 @@
           d.streak > 0 ? h('span', { class: 'streak' }, '🔥 ' + d.streak + (d.streak === 1 ? ' day' : ' days')) : null),
         h('div', { class: 'q' }, d.q),
         h('div', { class: 'muted small' }, dailyMsg)),
-      h('h2', null, 'Play together'),
-      h('div', { class: 'grid2' }, tiles.map((t) => h('button', { class: 'tile', onclick: () => go(t.v) },
-        t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
-      installHint());
+      h('button', { class: 'chat-entry games-entry', onclick: () => go('games') },
+        h('span', { class: 'e' }, '🎮'),
+        h('span', { class: 'grow' }, h('b', null, 'Games'), h('span', { class: 'muted small' }, turns ? turns + (turns === 1 ? ' game is' : ' games are') + ' waiting on you' : '15 games to play together')),
+        turns ? h('span', { class: 'badge' }, String(turns)) : null,
+        h('span', { class: 'chev' }, '›')),
+      installHint(), tabbar(r));
   }
   function q21Badge(r) {
     const g = r.q21; const p = r.partner.name;
@@ -298,9 +294,8 @@
     if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) return null;
     return h('button', { class: 'btn ghost', onclick: () => { S.sheet = 'settings'; render(); } }, '📲 Add Our Room to your home screen');
   }
-  let lastHeartAt = 0;
   function sendHeart() {
-    const t = Date.now(); if (t - lastHeartAt < 600) return; lastHeartAt = t;
+    // no cooldown: every tap sends a heart
     act({ t: 'heart' }); floatHearts(6); if (navigator.vibrate) navigator.vibrate(30);
     toast('Sent 💗 ' + S.room.partner.name + ' will feel it');
   }
@@ -468,6 +463,377 @@
         h('div', { class: 's', style: '--c:' + p.color }, h('b', null, sc[them]), h('span', null, p.name))), mid);
   }
 
+  // ----- games tab, stats, tab bar -----
+  function gameTiles(r) {
+    const p = r.partner; const mine = (s) => s === r.slot;
+    const td0 = r.td || {}; const dg0 = r.dg || {};
+    return [
+      { v: 'wyr', e: '🤔', t: 'Would you rather', d: 'Pick in secret, then reveal', b: r.wyr.partnerPicked && !r.wyr.mine ? p.name + ' picked' : null },
+      { v: 'ml', e: '👉', t: 'Most likely to', d: 'Point at each other', b: r.ml && r.ml.partnerPicked && !r.ml.mine ? p.name + ' picked' : null },
+      { v: 'tv', e: '💭', t: 'Trivia about us', d: 'How well do you know them?', b: r.tv && r.tv.partnerLocked && !r.tv.mine ? 'Your turn' : (r.tv && r.tv.both && r.tv.aboutMe && r.tv.judged == null ? 'Judge' : null) },
+      { v: 'td', e: '😘', t: 'Truth or dare', d: 'Sweet and a little flirty', b: !td0.card && mine(td0.turn) ? 'Your pick' : (td0.card && mine(td0.card.for) ? 'Your turn' : null) },
+      { v: 'dg', e: '🎨', t: 'Draw and guess', d: 'One draws, one guesses', b: dg0.phase === 'draw' && dg0.iAmDrawer && !dg0.strokes.length ? 'Draw!' : null },
+      { v: 'wd', e: '🟩', t: 'Wordle duel', d: 'Same word, fewest guesses', b: r.wd && !r.wd.myDone && !r.wd.result ? (r.wd.partnerDone ? p.name + ' finished' : null) : null },
+      { v: 'q21', e: '❓', t: '21 Questions', d: 'Guess what they are thinking', b: q21Badge(r) },
+      { v: 'hm', e: '🪢', t: 'Hangman', d: 'Guess their secret word', b: r.hm && ((r.hm.phase === 'setup' && r.hm.iAmSetter) || (r.hm.phase === 'play' && !r.hm.iAmSetter)) ? 'Your turn' : null },
+      { v: 'mm', e: '🃏', t: 'Memory match', d: 'Find the pairs', b: r.mm && !r.mm.winner && mine(r.mm.turn) ? 'Your turn' : null },
+      { v: 'ttt', e: '❌', t: 'Tic tac toe', d: 'Classic, live', b: !r.ttt.winner && mine(r.ttt.turn) ? 'Your turn' : null },
+      { v: 'c4', e: '🔴', t: 'Connect 4', d: 'Drop, line up four', b: !r.c4.winner && mine(r.c4.turn) ? 'Your turn' : null },
+      { v: 'db', e: '🔲', t: 'Dots and boxes', d: 'Close a box, go again', b: r.db && !r.db.winner && mine(r.db.turn) ? 'Your turn' : null },
+      { v: 'ck', e: '🏁', t: 'Checkers', d: 'Jump, crown, win', b: r.ck && !r.ck.winner && mine(r.ck.turn) ? 'Your turn' : null },
+      { v: 'bs', e: '🚢', t: 'Battleship', d: 'Sink their fleet', b: r.bs && ((r.bs.phase === 'setup' && !r.bs.myReady) || (r.bs.phase === 'play' && mine(r.bs.turn))) ? 'Your turn' : null },
+      { v: 'rps', e: '✂️', t: 'Rock paper scissors', d: 'Shoot together', b: r.rps.partnerPicked && !r.rps.mine ? p.name + ' picked' : null },
+    ];
+  }
+  function tabbar(r) {
+    const v = view();
+    const tab = (to, e, label, badge) => h('button', { class: 'tab' + (v === to ? ' on' : ''), onclick: () => go(to) }, h('span', { class: 'te' }, e), h('span', null, label), badge ? h('i', { class: 'tb' }, badge) : null);
+    const turns = gameTiles(r).filter((t) => t.b).length;
+    return h('nav', { class: 'tabbar' }, tab('home', '🏠', 'Home'), tab('games', '🎮', 'Games', turns ? String(turns) : null), tab('stats', '📊', 'Stats'));
+  }
+  function games(r) {
+    return h('div', { class: 'stack' }, topBar(r),
+      h('h2', null, 'Play together'),
+      h('div', { class: 'grid2' }, gameTiles(r).map((t) => h('button', { class: 'tile', onclick: () => go(t.v) },
+        t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
+      tabbar(r));
+  }
+  function stats(r) {
+    const st = r.stats; const me = r.slot, them = me === 'a' ? 'b' : 'a'; const p = r.partner;
+    const head = h('div', { class: 'strow head' }, h('span', null, ''), h('span', { style: '--c:' + r.me.color }, r.me.emoji + ' ' + r.me.name), h('span', { style: '--c:' + p.color }, p.emoji + ' ' + p.name));
+    const line = (label, x, y) => h('div', { class: 'strow' }, h('span', null, label), h('b', null, String(x)), h('b', null, String(y)));
+    const days = st.since ? Math.max(0, Math.floor((Date.now() + S.skew - st.since) / 86400000)) : null;
+    const played = st.games.filter((g) => g.played);
+    const tw = st.together;
+    return h('div', { class: 'stack' }, topBar(r),
+      h('h2', null, 'Our stats'),
+      days != null ? h('p', { class: 'muted small' }, days === 0 ? 'Your room opened today' : 'Your room opened ' + days + (days === 1 ? ' day' : ' days') + ' ago') : null,
+      h('div', { class: 'card stack stats' }, head,
+        line('💗 Hearts sent', st.hearts[me], st.hearts[them]),
+        line('🌅 Daily answers', st.daily[me], st.daily[them]),
+        line('🏆 Total wins', st.games.reduce((n, g) => n + g[me], 0), st.games.reduce((n, g) => n + g[them], 0)),
+        line('🎨 Drawings guessed', tw.drawGuessed[me], tw.drawGuessed[them]),
+        line('💭 Trivia right', tw.trivia[me] + ' / ' + tw.trivia['asked' + me.toUpperCase()], tw.trivia[them] + ' / ' + tw.trivia['asked' + them.toUpperCase()]),
+        line('🙊 Truths told', tw.truths[me], tw.truths[them]),
+        line('😈 Dares done', tw.dares[me], tw.dares[them])),
+      h('div', { class: 'card stack stats' }, h('b', null, 'Together'),
+        h('div', { class: 'strow two' }, h('span', null, '🌅 Days you both answered'), h('b', null, String(st.daily.both))),
+        h('div', { class: 'strow two' }, h('span', null, '🤔 Would you rather matches'), h('b', null, tw.wyr.matched + ' / ' + tw.wyr.total)),
+        h('div', { class: 'strow two' }, h('span', null, '👉 Most likely to: agreed'), h('b', null, tw.ml.agreed + ' / ' + tw.ml.total))),
+      h('div', { class: 'card stack stats' }, h('b', null, 'Game record'),
+        played.length ? [h('div', { class: 'strow four head' }, h('span', null, 'Game'), h('span', null, 'Played'), h('span', { style: '--c:' + r.me.color }, r.me.name), h('span', { style: '--c:' + p.color }, p.name)),
+          played.map((g) => h('div', { class: 'strow four' }, h('span', null, g.e + ' ' + g.name), h('b', null, String(g.played)), h('b', null, String(g[me])), h('b', null, String(g[them]))))]
+          : h('p', { class: 'muted small' }, 'No finished games yet. Play one and your record shows up here.')),
+      h('p', { class: 'muted small center' }, 'Counts start from when each game was added to Our Room.'),
+      tabbar(r));
+  }
+  const whoOf = (r, s) => (s === r.slot ? r.me : r.partner);
+  function simpleScore(r, sc, drawLabel) {
+    const me = r.slot, them = me === 'a' ? 'b' : 'a';
+    return h('div', { class: 'score' },
+      h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, sc[me]), h('span', null, r.me.emoji + ' ' + r.me.name)),
+      sc.d != null ? h('div', { class: 's' }, h('b', null, sc.d), h('span', null, drawLabel || 'Draws')) : null,
+      h('div', { class: 's', style: '--c:' + r.partner.color }, h('b', null, sc[them]), h('span', null, r.partner.emoji + ' ' + r.partner.name)));
+  }
+
+  // ----- wordle duel -----
+  const KB_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  function wd(r) {
+    const g = r.wd; const p = r.partner;
+    if (S.wdRound !== g.round) { S.wdRound = g.round; S.wdDraft = ''; }
+    const cur = S.wdDraft || '';
+    const row = (x) => h('div', { class: 'wrow' }, Array.from({ length: 5 }, (_, i) => h('span', { class: 'wt ' + (x && x.p ? x.p[i] : '') }, x && x.w ? x.w[i].toUpperCase() : '')));
+    const rows = [];
+    for (let i = 0; i < g.max; i++) {
+      if (i < g.mine.length) rows.push(row(g.mine[i]));
+      else if (i === g.mine.length && !g.myDone) rows.push(h('div', { class: 'wrow' }, Array.from({ length: 5 }, (_, k) => h('span', { class: 'wt typing' }, (cur[k] || '').toUpperCase()))));
+      else rows.push(row(null));
+    }
+    const rank = { b: 1, y: 2, g: 3 }; const best = {};
+    for (const x of g.mine) for (let i = 0; i < 5; i++) { const l = x.w[i], v = x.p[i]; if (!best[l] || rank[v] > rank[best[l]]) best[l] = v; }
+    const press = (k) => {
+      if (g.myDone || g.result) return;
+      if (k === 'enter') { if (cur.length !== 5) return toast('Guesses need 5 letters'); act({ t: 'wd.guess', word: cur }); S.wdDraft = ''; render(); return; }
+      if (k === 'del') S.wdDraft = cur.slice(0, -1); else if (cur.length < 5) S.wdDraft = cur + k;
+      render();
+    };
+    const kb = h('div', { class: 'kb' }, KB_ROWS.map((rw, ri) => h('div', { class: 'kbr' },
+      ri === 2 ? h('button', { class: 'k wide', onclick: () => press('enter') }, 'Enter') : null,
+      [...rw].map((l) => h('button', { class: 'k ' + (best[l] || ''), onclick: () => press(l) }, l.toUpperCase())),
+      ri === 2 ? h('button', { class: 'k wide', 'aria-label': 'Delete', onclick: () => press('del') }, '⌫') : null)));
+    let status;
+    if (g.result) {
+      status = [h('div', { class: 'banner ' + (g.result === 'd' ? 'warm' : 'good') + ' pop' }, g.result === 'd' ? 'Tie! The word was ' + g.word.toUpperCase() : (g.result === r.slot ? 'You win! ' : p.name + ' wins! ') + 'The word was ' + g.word.toUpperCase()),
+        h('div', { class: 'card stack' }, h('b', null, p.name + '’s guesses'), h('div', { class: 'wmini' }, g.partner.map(row))),
+        h('button', { class: 'btn primary', onclick: () => act({ t: 'wd.next' }) }, 'New word 🔁')];
+    } else if (g.myDone) status = h('p', { class: 'wait' }, 'You’re done. Waiting for ' + p.name + '…');
+    else status = kb;
+    return h('div', { class: 'stack' }, back('Wordle duel'), simpleScore(r, g.score, 'Ties'),
+      h('p', { class: 'muted small center' }, 'Same secret word for both of you. Fewest guesses wins.'),
+      h('div', { class: 'wgrid' }, rows),
+      !g.result ? h('div', { class: 'row wpartner' }, h('span', { class: 'muted small' }, p.name + ':'), h('div', { class: 'wmini row' }, g.partner.length ? g.partner.map((x) => h('div', { class: 'wrow sm' }, [...x.p].map((c) => h('span', { class: 'wt ' + c })))) : h('span', { class: 'muted small' }, 'no guesses yet')), g.partnerDone ? h('b', { class: 'small' }, '✅ done') : null) : null,
+      status);
+  }
+
+  // ----- hangman -----
+  function hm(r) {
+    const g = r.hm; const p = r.partner;
+    const lives = h('div', { class: 'lives' }, Array.from({ length: g.max }, (_, i) => h('span', { class: i < g.max - g.wrong ? '' : 'lost' }, i < g.max - g.wrong ? '❤️' : '🖤')));
+    const word = h('div', { class: 'hmword' }, [...(g.phase === 'done' ? g.secret : g.masked)].map((ch) => h('span', { class: ch === ' ' ? 'sp' : '' }, ch === '_' ? '' : ch.toUpperCase())));
+    const parts = [back('Hangman'), simpleScore(r, g.score)];
+    if (g.phase === 'setup') {
+      if (g.iAmSetter) {
+        const set = () => { const t = draft('hm-secret'); if (!t) return toast('Type a word or short phrase'); act({ t: 'hm.set', text: t }); clearDraft('hm-secret'); };
+        parts.push(h('div', { class: 'card stack' }, h('h2', null, 'Pick a secret word 🤫'), h('p', { class: 'muted' }, 'A word or short phrase, letters only. ' + p.name + ' guesses one letter at a time and has 6 hearts to lose.'),
+          field('hm-secret', { placeholder: 'e.g. sunflower', max: 30, caps: 'none', enter: 'go', onEnter: set }), h('button', { class: 'btn primary', onclick: set }, 'Lock it in')));
+      } else parts.push(h('div', { class: 'card stack center' }, h('div', { style: 'font-size:48px' }, '🤫'), h('h2', null, p.name + ' is picking a word…'), h('p', { class: 'wait' }, 'Get ready to guess.')));
+    } else if (g.phase === 'play') {
+      if (g.iAmSetter) parts.push(h('div', { class: 'secret' }, '🤫 Your word: ' + g.secret));
+      parts.push(lives, word);
+      if (g.iAmSetter) parts.push(h('p', { class: 'wait' }, p.name + ' is guessing…'));
+      else parts.push(h('div', { class: 'letters' }, [...'abcdefghijklmnopqrstuvwxyz'].map((l) => h('button', { class: 'k ' + (g.guessed.includes(l) ? (g.masked.includes(l) ? 'g' : 'b') : ''), disabled: g.guessed.includes(l), onclick: () => act({ t: 'hm.guess', l }) }, l.toUpperCase()))));
+    } else {
+      const guesserWon = g.outcome === 'guesser'; const guesserName = g.iAmSetter ? p.name : r.me.name;
+      parts.push(lives, word, h('div', { class: 'banner ' + (guesserWon ? 'good' : 'warm') + ' pop' }, guesserWon ? guesserName + ' got it! 🎉' : 'Out of hearts! It was “' + g.secret + '”'),
+        h('button', { class: 'btn primary', onclick: () => act({ t: 'hm.next' }) }, 'Play again · swap roles 🔁'));
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- memory match -----
+  function mm(r) {
+    const g = r.mm; const p = r.partner;
+    const myTurn = g.turn === r.slot && !g.winner;
+    const cards = h('div', { class: 'mm' }, g.cards.map((c, i) => h('button', {
+      class: 'card-m' + (c.face ? ' up' : '') + (c.by ? ' got' : '') + (g.open.includes(i) && g.miss ? ' miss' : ''), style: c.by ? '--c:' + whoOf(r, c.by).color : null,
+      'aria-label': 'card ' + (i + 1), disabled: !myTurn || !!c.by || (g.open.includes(i) && !g.miss), onclick: () => act({ t: 'mm.flip', i }) }, c.face || '💞')));
+    let line;
+    if (g.winner) line = h('div', { class: 'banner ' + (g.winner === 'draw' ? 'warm' : 'good') + ' pop' }, g.winner === 'draw' ? 'Same number of pairs. Tie! 🤝' : (g.winner === r.slot ? 'You win! 🎉' : p.name + ' wins! 🎉'));
+    else line = h('div', { class: 'banner' }, myTurn ? (g.miss ? 'No match for ' + p.name + '. Your turn ✨' : 'Your turn ✨ Flip two cards') : (g.miss && g.turn !== r.slot ? 'No match. ' : '') + 'Waiting for ' + p.name + '…');
+    return h('div', { class: 'stack' }, back('Memory match'), simpleScore(r, g.score),
+      h('p', { class: 'center muted small' }, 'Pairs this game: you ' + g.pairs[r.slot] + ' · ' + p.name + ' ' + g.pairs[r.slot === 'a' ? 'b' : 'a']),
+      cards, line, g.winner ? h('button', { class: 'btn primary', onclick: () => act({ t: 'mm.again' }) }, 'Play again 🔁') : null);
+  }
+
+  // ----- battleship -----
+  function bs(r) {
+    const g = r.bs; const p = r.partner; const N = g.n;
+    const mine = new Set(g.myShips.flat()); const theirShots = new Map(g.theirShots.map((x) => [x.i, x.hit]));
+    const myShots = new Map(g.myShots.map((x) => [x.i, x.hit])); const shown = new Set(g.theirShipsShown.flat());
+    const myBoard = h('div', { class: 'bsg', style: '--n:' + N }, Array.from({ length: N * N }, (_, i) => h('div', { class: 'bc' + (mine.has(i) ? ' ship' : '') + (theirShots.has(i) ? (theirShots.get(i) ? ' hit' : ' miss') : '') }, theirShots.has(i) ? (theirShots.get(i) ? '💥' : '·') : '')));
+    const canFire = g.phase === 'play' && g.turn === r.slot;
+    const theirBoard = h('div', { class: 'bsg target', style: '--n:' + N }, Array.from({ length: N * N }, (_, i) => h('button', {
+      class: 'bc' + (shown.has(i) ? ' ship sunk' : '') + (myShots.has(i) ? (myShots.get(i) ? ' hit' : ' miss') : ''), 'aria-label': 'fire at ' + (i + 1),
+      disabled: !canFire || myShots.has(i), onclick: () => act({ t: 'bs.fire', i }) }, myShots.has(i) ? (myShots.get(i) ? '💥' : '·') : '')));
+    const parts = [back('Battleship'), simpleScore(r, g.score)];
+    if (g.phase === 'setup') {
+      parts.push(h('p', { class: 'muted center' }, 'Your fleet: ' + g.ships.join(', ') + '-square ships. Shuffle until you like it, then tap Ready.'), myBoard);
+      if (g.myReady) parts.push(h('p', { class: 'wait' }, g.partnerReady ? 'Starting…' : 'Ready! Waiting for ' + p.name + '…'));
+      else parts.push(h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' }, h('button', { class: 'btn soft', onclick: () => act({ t: 'bs.shuffle' }) }, '🔀 Shuffle'), h('button', { class: 'btn primary', onclick: () => act({ t: 'bs.ready' }) }, 'Ready ⚓')),
+        g.partnerReady ? h('p', { class: 'muted small center' }, p.name + ' is ready 👀') : null);
+    } else {
+      let line;
+      if (g.winner) line = h('div', { class: 'banner good pop' }, g.winner === r.slot ? 'You sank the whole fleet! 🎉' : p.name + ' sank your fleet! 🎉');
+      else line = h('div', { class: 'banner' }, canFire ? 'Your turn ✨ Tap a square to fire' : 'Waiting for ' + p.name + '…');
+      const lastTxt = g.last && !g.winner ? (g.last.by === r.slot ? 'Your last shot: ' : p.name + '’s last shot: ') + (g.last.hit ? 'hit 💥' : 'miss 🌊') : null;
+      parts.push(line, lastTxt ? h('p', { class: 'center small muted' }, lastTxt) : null,
+        h('b', null, p.name + '’s waters · ' + g.left.them + ' ships left'), theirBoard,
+        h('b', null, 'Your fleet · ' + g.left.me + ' ships left'), myBoard,
+        g.winner ? h('button', { class: 'btn primary', onclick: () => act({ t: 'bs.again' }) }, 'Play again 🔁') : null);
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- dots and boxes -----
+  function db(r) {
+    const g = r.db; const p = r.partner; const N = 4; const myTurn = !g.winner && g.turn === r.slot;
+    const cells = [];
+    for (let y = 0; y <= 2 * N; y++) for (let x = 0; x <= 2 * N; x++) {
+      if (y % 2 === 0 && x % 2 === 0) cells.push(h('i', { class: 'dbd' }));
+      else if (y % 2 === 0) { const i = (y / 2) * N + (x - 1) / 2; const o = g.h[i]; const last = g.last && g.last.k === 'h' && g.last.i === i;
+        cells.push(h('button', { class: 'dbl h' + (o ? ' on' : '') + (last ? ' last' : ''), style: o ? '--c:' + whoOf(r, o).color : null, 'aria-label': 'line', disabled: !!o || !myTurn, onclick: () => act({ t: 'db.line', k: 'h', i }) })); }
+      else if (x % 2 === 0) { const i = ((y - 1) / 2) * (N + 1) + x / 2; const o = g.v[i]; const last = g.last && g.last.k === 'v' && g.last.i === i;
+        cells.push(h('button', { class: 'dbl v' + (o ? ' on' : '') + (last ? ' last' : ''), style: o ? '--c:' + whoOf(r, o).color : null, 'aria-label': 'line', disabled: !!o || !myTurn, onclick: () => act({ t: 'db.line', k: 'v', i }) })); }
+      else { const b = g.boxes[((y - 1) / 2) * N + (x - 1) / 2]; cells.push(h('div', { class: 'dbb' + (b ? ' on' : ''), style: b ? '--c:' + whoOf(r, b).color : null }, b ? whoOf(r, b).emoji : '')); }
+    }
+    let line;
+    if (g.winner) line = h('div', { class: 'banner ' + (g.winner === 'draw' ? 'warm' : 'good') + ' pop' }, g.winner === 'draw' ? 'Tie! 🤝' : (g.winner === r.slot ? 'You win! 🎉' : p.name + ' wins! 🎉'));
+    else line = h('div', { class: 'banner' }, myTurn ? 'Your turn ✨ Tap a line between two dots' : 'Waiting for ' + p.name + '…');
+    return h('div', { class: 'stack' }, back('Dots and boxes'), simpleScore(r, g.score),
+      h('p', { class: 'center muted small' }, 'Boxes: you ' + g.count[r.slot] + ' · ' + p.name + ' ' + g.count[r.slot === 'a' ? 'b' : 'a'] + '. Close a box and you go again.'),
+      h('div', { class: 'dbg' }, cells), line,
+      g.winner ? h('button', { class: 'btn primary', onclick: () => act({ t: 'db.again' }) }, 'Play again 🔁') : null);
+  }
+
+  // ----- checkers -----
+  function ck(r) {
+    const g = r.ck; const p = r.partner; const myTurn = !g.winner && g.turn === r.slot;
+    const flip = r.slot === 'b'; // your pieces always at the bottom
+    const moves = myTurn ? g.moves : [];
+    if (S.ckSel != null && !moves.some(([f]) => f === S.ckSel)) S.ckSel = null;
+    if (g.chain != null && myTurn) S.ckSel = g.chain;
+    const targets = new Set(moves.filter(([f]) => f === S.ckSel).map(([, t]) => t));
+    const movable = new Set(moves.map(([f]) => f));
+    const squares = [];
+    for (let k = 0; k < 64; k++) {
+      const i = flip ? 63 - k : k; const rr = Math.floor(i / 8), cc = i % 8; const dark = (rr + cc) % 2 === 1;
+      const x = g.board[i]; const owner = x ? x.toLowerCase() : null; const king = x && x !== owner;
+      const tap = () => {
+        if (!myTurn) return;
+        if (targets.has(i)) { act({ t: 'ck.move', from: S.ckSel, to: i }); S.ckSel = null; return; }
+        if (movable.has(i)) { S.ckSel = i; render(); return; }
+        if (owner === r.slot && moves.length) toast(moves.some(([f, t]) => Math.abs(t - f) > 9) ? 'You have to jump when you can' : 'That piece can’t move');
+      };
+      squares.push(h('button', { class: 'sq' + (dark ? ' dk' : '') + (S.ckSel === i ? ' sel' : '') + (targets.has(i) ? ' tgt' : '') + (g.last && (g.last.from === i || g.last.to === i) ? ' last' : ''), 'aria-label': 'square ' + i, disabled: !dark, onclick: tap },
+        x ? h('span', { class: 'pc' + (king ? ' king' : '') + (movable.has(i) ? ' can' : ''), style: '--c:' + whoOf(r, owner).color }, king ? '👑' : whoOf(r, owner).emoji) : null));
+    }
+    let line;
+    if (g.winner) line = h('div', { class: 'banner good pop' }, g.resigned ? (g.resigned === r.slot ? 'You resigned. ' + p.name + ' wins.' : p.name + ' resigned. You win! 🎉') : (g.winner === r.slot ? 'You win! 🎉' : p.name + ' wins! 🎉'));
+    else line = h('div', { class: 'banner' }, myTurn ? (g.chain != null ? 'Keep jumping! ✨' : 'Your turn ✨ Tap a piece, then where it goes') : 'Waiting for ' + p.name + '…');
+    return h('div', { class: 'stack' }, back('Checkers'), simpleScore(r, g.score), h('div', { class: 'ckb' }, squares), line,
+      g.winner ? h('button', { class: 'btn primary', onclick: () => act({ t: 'ck.again' }) }, 'Play again 🔁')
+        : h('button', { class: 'btn ghost', onclick: () => { if (confirm('Resign this game?')) act({ t: 'ck.resign' }); } }, 'Resign'));
+  }
+
+  // ----- draw and guess -----
+  const DG = { cur: null, color: null, w: 8 };
+  function dg(r) {
+    const g = r.dg; const p = r.partner;
+    if (!DG.color) DG.color = g.colors[1];
+    const parts = [back('Draw and guess'), simpleScore(r, g.score, null)];
+    const canvas = h('canvas', { id: 'dg-canvas', class: 'dgc' + (g.iAmDrawer && g.phase === 'draw' ? ' live' : '') });
+    if (g.phase === 'draw') {
+      if (g.iAmDrawer) {
+        parts.push(h('div', { class: 'secret' }, '🎨 Draw: ' + g.word), canvas,
+          h('div', { class: 'swatches' }, g.colors.map((c) => h('button', { class: 'sw' + (DG.color === c ? ' sel' : ''), style: '--c:' + c, 'aria-label': 'colour', onclick: () => { DG.color = c; render(); } })),
+            [4, 8, 16, 32].map((w) => h('button', { class: 'szb' + (DG.w === w ? ' sel' : ''), 'aria-label': 'size ' + w, onclick: () => { DG.w = w; render(); } }, h('i', { style: 'width:' + Math.max(4, w / 2) + 'px;height:' + Math.max(4, w / 2) + 'px' })))),
+          h('div', { class: 'three' }, h('button', { class: 'btn soft small', onclick: () => act({ t: 'dg.undo' }) }, '↩️ Undo'), h('button', { class: 'btn soft small', onclick: () => { if (confirm('Clear the whole drawing?')) act({ t: 'dg.clear' }); } }, '🧽 Clear'), h('button', { class: 'btn soft small', onclick: () => act({ t: 'dg.skip' }) }, '🔀 New word')),
+          g.guesses.length ? h('p', { class: 'muted small center' }, p.name + ' guessed: ' + g.guesses.map((x) => x.text).join(', ')) : h('p', { class: 'wait' }, p.name + ' is watching you draw…'));
+      } else {
+        const guess = () => { const t = draft('dg-guess'); if (!t) return toast('Type a guess'); act({ t: 'dg.guess', text: t }); clearDraft('dg-guess'); };
+        parts.push(h('p', { class: 'center' }, p.name + ' is drawing… ', h('b', { class: 'hint' }, g.hint)), canvas,
+          h('div', { class: 'row' }, field('dg-guess', { placeholder: 'Your guess…', max: 40, enter: 'send', onEnter: guess }), h('button', { class: 'btn primary small', onclick: guess }, 'Guess')),
+          g.guesses.length ? h('p', { class: 'muted small center' }, 'Tried: ' + g.guesses.map((x) => x.text).join(', ')) : null,
+          h('button', { class: 'btn ghost', onclick: () => { if (confirm('Give up and see the word?')) act({ t: 'dg.giveup' }); } }, 'I give up'));
+      }
+    } else {
+      const guesser = g.iAmDrawer ? p : r.me;
+      parts.push(canvas, h('div', { class: 'banner ' + (g.outcome === 'got' ? 'good' : 'warm') + ' pop' }, g.outcome === 'got' ? guesser.name + ' guessed it: ' + g.word + ' 🎉' : 'It was “' + g.word + '”'),
+        h('button', { class: 'btn primary', onclick: () => act({ t: 'dg.next' }) }, 'Next round · swap roles 🔁'));
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+  function drawStroke(ctx, s, W) {
+    const k = W / 1000; ctx.strokeStyle = s.c; ctx.fillStyle = s.c; ctx.lineWidth = s.w * k * 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const pts = s.pts; ctx.beginPath(); ctx.moveTo(pts[0] * k, pts[1] * k);
+    if (pts.length === 2) { ctx.arc(pts[0] * k, pts[1] * k, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill(); return; }
+    for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] * k, pts[i + 1] * k);
+    ctx.stroke();
+  }
+  function redrawCanvas() {
+    const cv = $('dg-canvas'); if (!cv || !S.room || !S.room.dg) return;
+    const dpr = window.devicePixelRatio || 1; const W = Math.round(cv.clientWidth * dpr);
+    if (cv.width !== W) { cv.width = W; cv.height = W; }
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fffaf5'; ctx.fillRect(0, 0, W, W);
+    for (const s of S.room.dg.strokes) drawStroke(ctx, s, W);
+    if (DG.cur && DG.cur.pts.length >= 2) drawStroke(ctx, DG.cur, W);
+  }
+  function wireCanvas() {
+    const cv = $('dg-canvas'); if (!cv) return;
+    redrawCanvas();
+    if (cv._wired) return; cv._wired = true;
+    const pos = (e) => { const b = cv.getBoundingClientRect(); return [Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * 1000), Math.round(Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)) * 1000)]; };
+    const canDraw = () => S.room && S.room.dg && S.room.dg.iAmDrawer && S.room.dg.phase === 'draw';
+    const flush = (final) => {
+      if (!DG.cur) return;
+      const pts = DG.cur.pts;
+      if (pts.length >= 2 && (final || pts.length >= 400)) {
+        act({ t: 'dg.stroke', pts, c: DG.cur.c, w: DG.cur.w });
+        S.room.dg.strokes.push({ c: DG.cur.c, w: DG.cur.w, pts }); // show it right away; the server copy replaces it
+        DG.cur = final ? null : { c: DG.cur.c, w: DG.cur.w, pts: pts.slice(-2) };
+      } else if (final) DG.cur = null;
+    };
+    cv.addEventListener('pointerdown', (e) => { if (!canDraw()) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); DG.cur = { c: DG.color, w: DG.w, pts: pos(e) }; redrawCanvas(); });
+    cv.addEventListener('pointermove', (e) => {
+      if (!DG.cur) return; e.preventDefault();
+      const [x, y] = pos(e); const n = DG.cur.pts.length; const dx = x - DG.cur.pts[n - 2], dy = y - DG.cur.pts[n - 1];
+      if (dx * dx + dy * dy < 25) return;
+      DG.cur.pts.push(x, y); flush(false); redrawCanvas();
+    });
+    const end = () => { flush(true); redrawCanvas(); };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  }
+  window.addEventListener('resize', () => redrawCanvas());
+  function afterRender() { if (view() === 'dg') wireCanvas(); }
+
+  // ----- trivia about each other -----
+  function tv(r) {
+    const g = r.tv; const p = r.partner;
+    const subj = g.aboutMe ? r.me : p;
+    const lock = () => { const t = draft('tv-ans'); if (!t) return toast('Type your answer first'); act({ t: 'tv.answer', text: t }); clearDraft('tv-ans'); };
+    const parts = [back('Trivia about us'),
+      h('div', { class: 'score' }, [r.me, p].map((x, i) => { const s = i === 0 ? r.slot : (r.slot === 'a' ? 'b' : 'a'); return h('div', { class: 's', style: '--c:' + x.color }, h('b', null, g.score[s] + '/' + g.asked[s]), h('span', null, x.name + ' guessed right')); })),
+      h('div', { class: 'qcard' }, h('div', { class: 'muted small' }, g.aboutMe ? 'About you · ' + p.name + ' guesses' : 'About ' + p.name + ' · you guess'), h('div', { class: 'q', style: 'margin-top:8px' }, g.aboutMe ? 'Your ' + g.q.charAt(0).toLowerCase() + g.q.slice(1) + '?' : p.name + '’s ' + g.q.charAt(0).toLowerCase() + g.q.slice(1) + '?'))];
+    if (g.both) {
+      const guesser = g.aboutMe ? p : r.me;
+      const ansOf = (who) => (who === r.me ? g.mine : g.partnerAnswer);
+      parts.push(ans(subj, ansOf(subj)), ans(guesser, ansOf(guesser)));
+      if (g.judged == null) {
+        if (g.aboutMe) parts.push(h('div', { class: 'card stack center' }, h('b', null, 'Did ' + p.name + ' get it right?'),
+          h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' }, h('button', { class: 'btn good', onclick: () => act({ t: 'tv.judge', ok: true }) }, '✅ Yes!'), h('button', { class: 'btn bad', onclick: () => act({ t: 'tv.judge', ok: false }) }, '❌ Not quite'))));
+        else parts.push(h('p', { class: 'wait' }, p.name + ' is deciding if you got it…'));
+      } else parts.push(h('div', { class: 'banner ' + (g.judged ? 'good' : 'warm') + ' pop' }, g.judged ? 'Nailed it! 💞' : 'Not quite. Now you know! 😄'),
+        h('button', { class: 'btn primary', onclick: () => act({ t: 'tv.next' }) }, 'Next question →'));
+    } else if (g.mine) parts.push(ans(r.me, g.mine), h('p', { class: 'wait' }, 'Locked in. Waiting for ' + p.name + '…'));
+    else parts.push(g.partnerLocked ? h('div', { class: 'banner warm' }, p.name + ' has answered 💌 Your turn!') : null,
+      field('tv-ans', { placeholder: g.aboutMe ? 'The real answer…' : 'What would ' + p.name + ' say?', max: 120, enter: 'go', onEnter: lock }),
+      h('button', { class: 'btn primary', onclick: lock }, 'Lock in 🔒'),
+      h('p', { class: 'muted small center' }, 'Answers stay hidden until you both lock in.'));
+    if (!g.both) parts.push(h('button', { class: 'btn ghost', onclick: () => act({ t: 'tv.next' }) }, 'Skip this one'));
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- truth or dare -----
+  function td(r) {
+    const g = r.td; const p = r.partner; const me = r.slot, them = me === 'a' ? 'b' : 'a';
+    const parts = [back('Truth or dare'),
+      h('div', { class: 'score' }, [[r.me, me], [p, them]].map(([x, s]) => h('div', { class: 's', style: '--c:' + x.color }, h('b', null, g.count[s].truth + ' · ' + g.count[s].dare), h('span', null, x.name + ': truths · dares'))))];
+    if (!g.card) {
+      if (g.turn === me) parts.push(h('h2', { class: 'center' }, 'Your turn. Truth or dare?'),
+        h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' },
+          h('button', { class: 'tdbtn truth', onclick: () => act({ t: 'td.pick', kind: 'truth' }) }, h('span', null, '🙊'), 'Truth'),
+          h('button', { class: 'tdbtn dare', onclick: () => act({ t: 'td.pick', kind: 'dare' }) }, h('span', null, '😈'), 'Dare')));
+      else parts.push(h('div', { class: 'card stack center' }, h('div', { style: 'font-size:48px' }, '🤭'), h('h2', null, p.name + ' is choosing…'), h('p', { class: 'wait' }, 'Truth or dare?')));
+    } else {
+      const forMe = g.card.for === me;
+      parts.push(h('div', { class: 'qcard pop tdcard ' + g.card.kind }, h('div', { class: 'muted small' }, (g.card.kind === 'dare' ? '😈 Dare for ' : '🙊 Truth for ') + (forMe ? 'you' : p.name)), h('div', { class: 'q', style: 'margin-top:8px' }, g.card.text)));
+      if (forMe) parts.push(h('p', { class: 'muted small center' }, g.card.kind === 'dare' ? 'Do it, then tap Done.' : 'Answer in chat or out loud, then tap Done.'),
+        h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' }, h('button', { class: 'btn soft', onclick: () => act({ t: 'td.swap' }) }, '🔀 Another one'), h('button', { class: 'btn primary', onclick: () => act({ t: 'td.done' }) }, 'Done ✅')));
+      else parts.push(h('p', { class: 'wait' }, 'Waiting for ' + p.name + '…'), h('button', { class: 'btn soft', onclick: () => act({ t: 'td.done' }) }, 'They did it ✅'));
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- who's most likely to -----
+  function ml(r) {
+    const g = r.ml; const p = r.partner; const me = r.slot;
+    const opt = (whoKey, person, slotOf) => {
+      const picked = [g.mine === slotOf ? r.me : null, g.revealed && g.partnerPick === slotOf ? p : null].filter(Boolean);
+      return h('button', { class: 'opt mlopt' + (g.mine === slotOf ? ' mine' : '') + (g.revealed && g.agreed && g.mine === slotOf ? ' win' : ''), disabled: !!g.mine, onclick: () => act({ t: 'ml.pick', who: whoKey }) },
+        h('span', { class: 'big' }, person.emoji), h('span', { class: 'grow' }, whoKey === 'me' ? 'Me' : person.name, g.revealed ? h('div', { class: 'who' }, picked.map((x) => avatar(x, 'sm'))) : null));
+    };
+    let status;
+    if (g.revealed) status = g.agreed ? h('div', { class: 'banner good pop' }, 'You agree! 💞') : h('div', { class: 'banner warm pop' }, 'You disagree. Make your case! 😄');
+    else if (g.mine) status = h('p', { class: 'wait' }, 'Locked in. Waiting for ' + p.name + '…');
+    else status = h('p', { class: 'muted center small' }, g.partnerPicked ? p.name + ' has picked 👀 Your turn!' : 'Pick in secret. Revealed when you both have.');
+    return h('div', { class: 'stack' }, back('Most likely to'),
+      h('p', { class: 'center muted small' }, 'Agreed ' + g.stats.agreed + ' of ' + g.stats.total),
+      h('div', { class: 'qcard' }, h('div', { class: 'muted small' }, 'Who’s most likely to…'), h('div', { class: 'q', style: 'margin-top:8px' }, g.prompt + '?')),
+      h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' }, opt('me', r.me, me), opt('them', p, me === 'a' ? 'b' : 'a')),
+      status,
+      h('button', { class: 'btn ' + (g.revealed ? 'primary' : 'soft'), onclick: () => act({ t: 'ml.next' }) }, g.revealed ? 'Next →' : 'Skip this one'));
+  }
+
   // ----- chat -----
   function fmtChatTime(ts) {
     const d = new Date(ts);
@@ -556,7 +922,7 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, daily, wyr, q21, ttt, c4, rps, chat }[v] || home)(r);
+    return ({ home, games, stats, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
   }
   function render() {
     const app = $('app');
@@ -575,6 +941,7 @@
       else list2.scrollTop = was.top;
       S.chat.prepend = false; S.chat.stickBottom = false;
     }
+    afterRender();
   }
 
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
