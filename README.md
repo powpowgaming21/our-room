@@ -6,6 +6,14 @@ A cozy private room for two people who live far apart. Installable on iPhone and
 (no cooldown), who's online / last seen, a Stats tab, and a Games tab with 15 two-player games: Would You Rather,
 Who's Most Likely To, Trivia About Each Other, Truth or Dare, Draw and Guess, Wordle Duel, 21 Questions, Hangman,
 Memory Match, Tic tac toe, Connect 4, Dots and Boxes, Checkers, Battleship and Rock Paper Scissors.
+
+**Just us:** a 🎁 Surprise button (a random cute message + animation pops up on your partner's phone), a shared virtual pet
+you both feed, play with and cuddle (it gets hungry and bored over time), love notes (send now or seal one to open on a
+date), Watch & listen (a shared list of links; YouTube and Spotify play inside the app, and "▶ Together" starts a 3-2-1
+countdown on both phones so you press play at the same moment), and themes (Cozy, Holiday with snow, Rose, Ocean,
+Lavender, Mint; each person picks their own).
+**Chat** also sends photos (shrunk on the phone first, max ~450 KB) and voice notes (up to 60 s), and opens as a small
+panel over any game, the pet and Watch & listen so you can talk while you play.
 No ads, no analytics, no trackers. Everything is stored only on the server you run it on.
 
 ## Run it on your computer
@@ -21,7 +29,10 @@ node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves
 - `server/games.js` – daily question + the first games. `server/games2.js` – the newer games and the stats.
   `server/prompts.js` – words and prompts for the newer games. Rooms saved before a game existed get it added on load.
 - `server/questions.js` – the question banks (175 daily, 90 would-you-rather).
-- `server/store.js` – saves rooms and chat messages: Postgres (`rooms` + `messages` tables) if `DATABASE_URL` is set, otherwise JSON files in `DATA_DIR`.
+- `server/extras.js` – surprise, pet, love notes, watch & listen, themes.
+- `server/store.js` – saves rooms, chat messages and chat photos/voice notes: Postgres (`rooms`, `messages`, `media` tables)
+  if `DATABASE_URL` is set, otherwise files in `DATA_DIR`. Photos and voice notes go to the database (not the server disk,
+  which Render wipes on restart) through `/api/media`, which only accepts the room's own secret token.
 - `public/` – the app (plain HTML/CSS/JS, no build step, no third-party code).
 
 ## Privacy and safety
@@ -33,7 +44,10 @@ node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves
 - Web service: free, Node. Sleeps after ~15 min with nobody using it; the first open after that takes ~30–60 seconds.
 - Database: `DATABASE_URL` is set on the Render service (Environment), not in `render.yaml`.
   Room data and chat history live in Postgres (`rooms` and `messages` tables). To copy them
-  to a new database: `node tools/migrate.js "<old url>" "<new url>"`.
+  to a new database: `node tools/migrate.js "<old url>" "<new url>"` (this copies rooms and chat text, **not** photos or
+  voice notes in the `media` table).
+- Limits: photo uploads max 900 KB (the app shrinks them first), voice notes max 60 s / 1.5 MB, 30 uploads per person
+  per 10 minutes. The free Neon database has limited storage, so lots of photos and voice notes will fill it over time.
 
 ## Adding questions
 Edit `server/questions.js` (arrays near the top), commit and push. Render redeploys by itself.

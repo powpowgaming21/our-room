@@ -14,7 +14,7 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'duob-'));
   const app = createApp({ store: fileStore(dir) }); const port = await app.start(0, '127.0.0.1');
   const base = `http://127.0.0.1:${port}`;
-  const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
   const mkPhone = async () => {
     const ctx = await browser.createBrowserContext(); const page = await ctx.newPage();
     await page.setViewport({ width: 390, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -246,6 +246,94 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
   // most likely
   await clickText(A, 'Most likely to', '.tile'); await clickText(B, 'Most likely to', '.tile');
   await tap(A, '.mlopt', 0); await tap(B, '.mlopt', 1); await waitText(A, 'You agree'); await shot(A, '30-most-likely'); ok('most likely: agree when both point at the same person');
+
+  // ================= chat while playing (mini chat over a game) =================
+  const PIC = path.join(os.tmpdir(), 'duo-test-photo.png');
+  const png = await A.evaluate(() => { const c = document.createElement('canvas'); c.width = 2400; c.height = 1800; const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 2400, 1800); g.addColorStop(0, '#ff9a8b'); g.addColorStop(1, '#6a82fb'); x.fillStyle = g; x.fillRect(0, 0, 2400, 1800);
+    const d = x.getImageData(0, 0, 2400, 1800); for (let i = 0; i < d.data.length; i += 4) { const n = (Math.random() * 60) | 0; d.data[i] -= n; d.data[i + 1] -= n; } x.putImageData(d, 0, 0);
+    x.fillStyle = '#fff'; x.font = 'bold 260px sans-serif'; x.fillText('us 💗', 700, 1000); return c.toDataURL('image/png').split(',')[1]; });
+  fs.writeFileSync(PIC, Buffer.from(png, 'base64')); const picKB = Math.round(fs.statSync(PIC).size / 1024);
+  assert(await A.$('.mini-fab') && await B.$('.mini-fab')); ok('chat bubble button shows inside a game');
+  await tap(A, '.mini-fab'); await A.waitForSelector('#m-text');
+  await A.type('#m-text', 'gg babe, your turn 😏');
+  await waitText(B, 'Marc is typing'); ok('typing in the game chat → partner gets the typing popup in their game');
+  await tap(A, '.mini-chat [aria-label="Send"]');
+  await sleep(300); assert(await B.evaluate(() => document.querySelector('.mini-fab .badge') && document.querySelector('.mini-fab .badge').textContent === '1')); ok('partner (still in the game) sees an unread badge on the chat button');
+  await tap(B, '.mini-fab'); await waitText(B, 'gg babe, your turn');
+  assert(await B.evaluate(() => !!document.querySelector('.mlopt'))); ok('game stays on screen behind the small chat panel');
+  const covered = await B.evaluate(() => { const o = document.querySelector('.mlopt'); o.scrollIntoView({ block: 'start' }); const b = o.getBoundingClientRect(); const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !(top === o || o.contains(top)); });
+  assert(!covered); ok('game buttons are still tappable with the chat open (not covered)');
+  const reach = await B.evaluate(() => { window.scrollTo(0, 1e6); const els = [...document.querySelectorAll('#app button')].filter((e) => !e.closest('.mini-chat, .tabbar, .mini-fab, .sheet') && getComputedStyle(e).position !== 'fixed' && e.offsetParent); const last = els[els.length - 1].getBoundingClientRect(); const m = document.querySelector('.mini-chat').getBoundingClientRect(); return { last: Math.round(last.bottom), mini: Math.round(m.top), h: Math.round(m.height) }; });
+  assert(reach.last <= reach.mini + 2, JSON.stringify(reach)); ok('scrolling reaches the bottom of the game above the panel (panel ' + reach.h + 'px tall)');
+  await B.type('#m-text', 'nope it’s yours 😘'); await B.keyboard.press('Enter'); await waitText(A, 'nope it’s yours'); ok('reply from the game chat arrives (Enter sends)');
+  await B.evaluate(() => window.scrollTo(0, 0)); await shot(B, '32-chat-in-game');
+
+  // photo from inside the game chat
+  const [chooser] = await Promise.all([A.waitForFileChooser({ timeout: 3000 }), tap(A, '.mini-chat [aria-label="Send a photo"]')]);
+  await chooser.accept([PIC]);
+  await B.waitForFunction(() => { const i = document.querySelector('.mini-list img.chat-img'); return i && i.complete && i.naturalWidth > 0; }, { timeout: 8000 });
+  const pi = await B.evaluate(() => { const i = document.querySelector('.mini-list img.chat-img'); return { w: i.naturalWidth, h: i.naturalHeight, src: i.src.slice(0, 5) }; });
+  const mediaDir = path.join(dir, 'media'); const stored = fs.readdirSync(mediaDir).filter((f) => f.endsWith('.bin')).map((f) => fs.statSync(path.join(mediaDir, f)).size);
+  assert(pi.w === 1280 && pi.src === 'blob:' && Math.max(...stored) <= 460 * 1024); ok('photo sent from game chat; partner sees it (' + pi.w + '×' + pi.h + '); ' + picKB + ' KB original → ' + Math.round(Math.max(...stored) / 1024) + ' KB stored');
+  await tap(B, '.mini-list img.chat-img'); assert(await B.$('.viewer img')); await shot(B, '33-photo-viewer'); await tap(B, '.viewer'); ok('tap a photo → full-screen viewer');
+
+  // voice note
+  await tap(A, '.mini-chat [aria-label="Record a voice note"]');
+  await waitText(A, 'Recording'); await sleep(2600); await shot(A, '34-recording');
+  await tap(A, '[aria-label="Send voice note"]');
+  await B.waitForSelector('.mini-list .voice .vplay', { timeout: 8000 });
+  const vd = await B.evaluate(() => [...document.querySelectorAll('.mini-list .vdur')].pop().textContent); assert(/0:0[2-3]/.test(vd), vd); ok('voice note recorded (fake mic) and arrives: ' + vd);
+  await tap(B, '.mini-list .vplay');
+  const played = await B.waitForFunction(() => !!document.querySelector('[aria-label="Pause voice note"]'), { timeout: 5000 }).then(() => true, () => false);
+  await sleep(700); const bar = await B.evaluate(() => parseFloat(document.querySelector('.mini-list [data-vbar]:last-of-type') ? [...document.querySelectorAll('.mini-list [data-vbar]')].pop().style.width : '0'));
+  assert(played && bar > 0, 'played=' + played + ' bar=' + bar); ok('partner plays the voice note (progress ' + Math.round(bar) + '%)');
+  await shot(B, '35-voice-note');
+  await tap(A, '.mini-chat [aria-label="Close chat"]'); await tap(B, '.mini-chat [aria-label="Close chat"]');
+  assert(!(await A.$('.mini-chat')) && await A.$('.mini-fab')); ok('chat panel closes back to the bubble');
+
+  // ================= surprise, pet, notes, watch, themes =================
+  await clickText(A, '←'); await clickText(B, '←'); await clickText(A, 'Home', '.tab'); await clickText(B, 'Home', '.tab');
+  assert(!(await A.$('.mini-fab'))); ok('no chat bubble on Home (full chat is there)');
+  await clickText(A, 'Surprise!', '.tile');
+  await B.waitForSelector('#surprise-pop', { timeout: 3000 }); assert(!(await A.$('#surprise-pop'))); ok('surprise pops up on the partner’s phone only');
+  await sleep(500); await shot(B, '36-surprise'); await clickText(B, 'Aww'); assert(!(await B.$('#surprise-pop'))); ok('“Aww 💞” closes it');
+  await sleep(200); assert(R().surprises.b.length === 0);
+
+  await clickText(A, 'Our pet', '.tile'); await waitText(A, 'Adopt a little friend');
+  await A.evaluate(() => [...document.querySelectorAll('.picker button')][1].click()); await sleep(100);
+  await A.type('#pet-name', 'Mochi'); await clickText(A, 'Adopt'); await waitText(A, 'Mochi');
+  await clickText(B, 'Mochi', '.tile'); await waitText(B, 'Feed'); await clickText(B, 'Feed'); await waitText(A, 'Kit'); await clickText(A, 'Cuddle');
+  await sleep(300); assert(R().pet.acts.a === 1 && R().pet.acts.b === 1); ok('pet adopted by one, fed/cuddled by both, shared live');
+  await shot(A, '37-pet'); await clickText(A, '←'); await clickText(B, '←');
+
+  await clickText(A, 'Love notes', '.tile'); await A.type('#note-text', 'You make every day softer 💗'); await clickText(A, 'Send note');
+  await A.click('label.later input'); await sleep(150);
+  await A.evaluate(() => { const i = document.querySelector('input.dt'); const d = new Date(Date.now() + 3 * 86400e3); i.value = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await A.type('#note-text', 'Open on Christmas morning 🎄'); await clickText(A, 'Seal it');
+  await sleep(300); await waitText(B, '1 new');
+  await clickText(B, 'Love notes', '.tile'); await waitText(B, 'New note from Marc');
+  assert(!(await B.content()).includes('every day softer') && !(await B.content()).includes('Christmas morning')); ok('notes stay hidden until opened');
+  await clickText(B, 'New note from Marc'); await waitText(B, 'every day softer'); await shot(B, '38-love-notes');
+  assert(!(await B.content()).includes('Christmas morning')); ok('B opens the note; the sealed one stays sealed');
+  await clickText(A, 'You sent', '.seg button'); await waitText(A, 'Opened'); ok('sender sees it was opened');
+  await clickText(A, '←'); await clickText(B, '←');
+
+  await clickText(A, 'Watch & listen', '.tile'); await A.type('#w-url', 'https://youtu.be/dQw4w9WgXcQ'); await A.type('#w-title', 'Our song'); await clickText(A, 'Add to our list');
+  await clickText(B, 'Watch & listen', '.tile'); await waitText(B, 'Our song'); await clickText(B, 'Together');
+  await waitText(A, 'Now playing'); const fr = await A.evaluate(() => (document.querySelector('.watch-embed iframe, iframe') || {}).src || '');
+  assert(fr.startsWith('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ')); ok('“▶ Together” opens the same player on both phones with a countdown');
+  await shot(A, '39-watch'); assert(await A.$('.mini-fab')); ok('chat bubble also available while watching');
+  await clickText(A, '←'); await clickText(B, '←');
+
+  await clickText(A, '⚙️'); await clickText(A, 'Holiday', '.theme-chip'); await sleep(400);
+  assert(await A.evaluate(() => document.body.dataset.theme === 'holiday' && !!document.getElementById('snow'))); ok('holiday theme with snow');
+  assert(await B.evaluate(() => (document.body.dataset.theme || 'cozy') === 'cozy')); ok('theme is just on my side');
+  await clickText(A, '✕'); await sleep(300); await shot(A, '40-holiday-home');
+  await A.reload(); await waitText(A, 'Marc & Kit'); assert(await A.evaluate(() => document.body.dataset.theme === 'holiday')); ok('theme kept after reload');
+  await clickText(B, '⚙️'); await clickText(B, 'Ocean', '.theme-chip'); await clickText(B, '✕'); await sleep(300); await shot(B, '41-ocean-home');
+  // back to where the old test continues (A in the game list)
+  await clickText(A, 'Games', '.tab'); await clickText(A, 'Most likely to', '.tile'); await clickText(B, 'Games', '.tab'); await clickText(B, 'Most likely to', '.tile');
 
   // stats tab
   await clickText(A, '←'); await clickText(A, 'Stats', '.tab'); await waitText(A, 'Our stats');

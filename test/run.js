@@ -384,6 +384,84 @@ class Phone {
   assert(A.typing[A.typing.length - 1] === false); ok('server clears it by itself 5s after the last typing ping');
   await B2.send({ t: 'chat.typing', on: true }); await sleep(80); await B2.send({ t: 'chat.typing', on: false }); await sleep(80);
 
+  // ================= cozy extras =================
+  console.log('Surprise button');
+  await A.send({ t: 'surprise' });
+  assert(B2.room.surprises.length === 1 && B2.room.surprises[0].text && A.room.surprises.length === 0); ok('surprise reaches the partner only');
+  await A.send({ t: 'surprise' }); assert(B2.room.surprises.length === 2); ok('surprises wait if not seen yet');
+  await B2.send({ t: 'surprise.seen' }); assert(B2.room.surprises.length === 0 && A.room.surpriseCount.a === 2); ok('seen clears them; count kept');
+
+  console.log('Virtual pet');
+  assert(A.room.pet.adopted === false); ok('starts un-adopted');
+  await A.send({ t: 'pet.feed' }); assert(A.errs.pop() === 'Adopt a pet first');
+  await A.send({ t: 'pet.adopt', kind: '🐱', name: 'Mochi' });
+  assert(B2.room.pet.adopted && B2.room.pet.name === 'Mochi' && B2.room.pet.kind === '🐱'); ok('adopted pet is shared');
+  await B2.send({ t: 'pet.adopt', kind: '🐶' }); assert(B2.errs.pop() === 'You already have a pet');
+  const before0 = A.room.pet.fun;
+  await A.send({ t: 'pet.play' });
+  assert(B2.room.pet.fun > before0 && B2.room.pet.lastAct.act === 'play' && B2.room.pet.acts.a === 1); ok('play raises fun, partner sees it');
+  await A.send({ t: 'pet.play' }); assert(/needs a moment/.test(A.errs.pop())); ok('short cooldown per action so it can’t be spammed');
+  await B2.send({ t: 'pet.cuddle' }); assert(A.room.pet.acts.b === 1); ok('both can care for it');
+  const loveNow = A.room.pet.love; clock += 10 * 3600e3; await A.send({ t: 'sync' });
+  assert(A.room.pet.love < loveNow - 20 && A.room.pet.happiness < 80); ok('stats drop over time (10 h later)');
+  await A.send({ t: 'pet.feed' }); assert(A.room.pet.food > 40); ok('feeding helps');
+
+  console.log('Love notes');
+  await A.send({ t: 'note.send', text: 'NOTE-NOW you are lovely', color: 'mint' });
+  await A.send({ t: 'note.send', text: 'NOTE-LATER open on our day', openAt: clock + 2 * 86400e3 });
+  assert(B2.room.notes.inbox.length === 2 && B2.room.notes.unread === 1 && B2.room.notes.waiting === 1); ok('B gets one now, one sealed');
+  assert(!B2.raw().includes('NOTE-NOW') && !B2.raw().includes('NOTE-LATER')); ok('note text is not sent until opened');
+  const later = B2.room.notes.inbox.find((x) => x.locked); const nowN = B2.room.notes.inbox.find((x) => !x.locked);
+  await B2.send({ t: 'note.open', id: later.id }); assert(/Not yet/.test(B2.errs.pop())); ok('sealed note can’t be opened early');
+  await A.send({ t: 'note.open', id: nowN.id }); assert(A.errs.pop() === 'That note is not for you');
+  await B2.send({ t: 'note.open', id: nowN.id }); assert(B2.room.notes.inbox.find((x) => x.id === nowN.id).text === 'NOTE-NOW you are lovely' && A.room.notes.sent.find((x) => x.id === nowN.id).opened); ok('open reveals text; sender sees “opened”');
+  clock += 2 * 86400e3 + 1000; await B2.send({ t: 'note.open', id: later.id });
+  assert(B2.room.notes.inbox.find((x) => x.id === later.id).text === 'NOTE-LATER open on our day'); ok('opens once its time comes');
+  await A.send({ t: 'note.send', text: 'oops' }); const oops = A.room.notes.sent.find((x) => x.text === 'oops');
+  await A.send({ t: 'note.delete', id: oops.id }); assert(!B2.room.notes.inbox.some((x) => x.id === oops.id)); ok('unopened note can be taken back');
+
+  console.log('Watch & listen');
+  await A.send({ t: 'watch.add', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Our song' });
+  await B2.send({ t: 'watch.add', url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' });
+  await B2.send({ t: 'watch.add', url: 'javascript:alert(1)' }); assert(/link/.test(B2.errs.pop())); ok('non-links rejected');
+  const W = A.room.watch.items; assert(W.length === 2 && W[0].embed === 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ' && W[1].embed.startsWith('https://open.spotify.com/embed/track/')); ok('YouTube + Spotify get embeddable players');
+  await B2.send({ t: 'watch.play', id: W[0].id });
+  assert(A.room.watch.now === W[0].id && A.room.watch.countdown && A.room.watch.countdown.at > clock); ok('“play together” shares now-playing + countdown');
+  await A.send({ t: 'watch.done', id: W[1].id }); assert(B2.room.watch.items[1].done); ok('mark watched');
+
+  console.log('Themes');
+  await A.send({ t: 'theme', theme: 'holiday' }); assert(A.room.theme === 'holiday' && B2.room.theme === 'cozy'); ok('theme is per person');
+  await A.send({ t: 'theme', theme: 'neon-hack' }); assert(A.errs.pop() === 'Pick a theme');
+
+  console.log('Photos and voice notes');
+  const base = 'http://127.0.0.1:' + port;
+  const H = (p) => ({ 'X-Room': A.code, 'X-Token': p === 'A' ? A.token : B.token });
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(5000, 7)]);
+  let res = await fetch(base + '/api/media', { method: 'POST', headers: { 'X-Room': A.code, 'X-Token': 'nope'.repeat(9), 'Content-Type': 'image/jpeg' }, body: jpg });
+  assert(res.status === 403); ok('upload needs the room’s secret token');
+  res = await fetch(base + '/api/media', { method: 'POST', headers: { ...H('A'), 'Content-Type': 'text/html' }, body: '<script>' });
+  assert(res.status === 415); ok('only images and audio accepted');
+  res = await fetch(base + '/api/media', { method: 'POST', headers: { ...H('A'), 'Content-Type': 'image/jpeg' }, body: Buffer.alloc(950 * 1024) });
+  assert(res.status === 413); ok('oversized photo rejected');
+  res = await fetch(base + '/api/media', { method: 'POST', headers: { ...H('A'), 'Content-Type': 'image/jpeg' }, body: jpg });
+  const img = await res.json(); assert(res.ok && img.id > 0); ok('photo uploaded');
+  await A.send({ t: 'chat.send', mediaId: img.id });
+  assert(B2.lastChat && B2.lastChat.kind === 'image' && B2.lastChat.mediaId === img.id && B2.lastChat.slot === 'a'); ok('photo message arrives live');
+  res = await fetch(base + '/api/media/' + img.id, { headers: H('B') });
+  const got = Buffer.from(await res.arrayBuffer());
+  assert(res.ok && res.headers.get('content-type') === 'image/jpeg' && got.equals(jpg)); ok('partner downloads the exact photo');
+  res = await fetch(base + '/api/media/' + img.id); assert(res.status === 403); ok('no token → no photo');
+  await B2.send({ t: 'chat.send', mediaId: img.id }); assert(/did not upload/.test(B2.errs.pop())); ok('can’t re-send someone else’s file');
+  const ogg = Buffer.alloc(20000, 3);
+  res = await fetch(base + '/api/media', { method: 'POST', headers: { ...H('B'), 'Content-Type': 'audio/webm' }, body: ogg });
+  const vo = await res.json(); await B2.send({ t: 'chat.send', mediaId: vo.id, dur: 999 });
+  assert(A.lastChat.kind === 'voice' && A.lastChat.dur === 60); ok('voice note arrives, length capped at 60 s');
+  await B2.send({ t: 'chat.load' }); const lastTwo = B2.chat.messages.slice(-2);
+  assert(lastTwo[0].kind === 'image' && lastTwo[1].kind === 'voice'); ok('media messages come back in chat history');
+  // keep later history-count checks (they expect only the 205 text messages) unaffected
+  const chatFile = path.join(dir, 'messages.json'); const cj = JSON.parse(fs.readFileSync(chatFile, 'utf8'));
+  cj.rows = cj.rows.filter((r) => !r.kind); fs.writeFileSync(chatFile, JSON.stringify(cj));
+
   console.log('Persistence (server restart)');
   const before = JSON.stringify({ d: B2.room.daily.history, w: B2.room.wyr.stats, q: B2.room.q21.score, t: B2.room.ttt.score });
   A.close(); B2.close(); X.close();
@@ -401,11 +479,15 @@ class Phone {
   const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-old-'));
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'rooms.json'), 'utf8'));
   const oldRoom = saved[A.code]; for (const k of ['wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml']) delete oldRoom.games[k];
+  for (const k of ['pet', 'notes', 'watch', 'surprises', 'surpriseCount']) delete oldRoom[k]; delete oldRoom.members.a.theme; delete oldRoom.members.b.theme;
   fs.writeFileSync(path.join(oldDir, 'rooms.json'), JSON.stringify({ [A.code]: oldRoom }));
   const oldApp = createApp({ store: fileStore(oldDir), now: () => clock }); const oport = await oldApp.start(0, '127.0.0.1');
   const O = new Phone(oport); await O.connect(); await O.send({ t: 'resume', code: A.code, token: B.token });
   assert(O.room && O.room.ttt.score.a === 1 && O.room.wd && O.room.ck.moves.length === 7 && O.room.stats.games.find((g) => g.name === 'Tic tac toe').played === 2); ok('room saved before the update opens with old scores kept and new games added');
   await O.send({ t: 'wd.guess', word: 'hello' }); assert(O.room.wd.mine.length === 1); ok('new games playable in an old room');
+  assert(O.room.pet.adopted === false && O.room.notes.inbox.length === 0 && O.room.watch.items.length === 0 && O.room.theme === 'cozy' && O.room.surprises.length === 0); ok('old room gets empty pet/notes/watch + default theme');
+  await O.send({ t: 'pet.adopt', kind: '🐶', name: 'Bean' }); await O.send({ t: 'note.send', text: 'hi' }); await O.send({ t: 'theme', theme: 'ocean' });
+  assert(O.room.pet.name === 'Bean' && O.room.notes.sent.length === 1 && O.room.theme === 'ocean' && O.errs.length === 0); ok('new features work in an old room');
   O.close(); await oldApp.close(); fs.rmSync(oldDir, { recursive: true, force: true });
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-mig-'));
   const from = fileStore(dir), to = fileStore(dest);

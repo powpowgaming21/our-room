@@ -6,7 +6,9 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const G = require('./games');
 const G2 = require('./games2');
-const { createStore } = require('./store');
+const X = require('./extras');
+const { createStore, MEDIA_MAX_BYTES } = require('./store');
+const MEDIA_TYPES = { image: ['image/jpeg', 'image/png', 'image/webp'], voice: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/aac', 'audio/mpeg'] };
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
@@ -96,6 +98,7 @@ function createApp(opts = {}) {
       v.rps = G.rpsView(room, slot);
       Object.assign(v, G2.views(room, slot));
       v.stats = G2.stats(room);
+      Object.assign(v, X.views(room, slot, t));
       v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0 };
     }
     return v;
@@ -210,8 +213,16 @@ function createApp(opts = {}) {
           setTyping(room.code, slot, false); // a sent message means they stopped typing
           if (limited('chat:' + room.code + slot, 40, 60e3)) { e = 'Slow down a little 💌'; break; }
           const text = G.clampMulti(msg.text, 800);
-          if (!text) { e = 'Type a message first'; break; }
-          const row = await store.appendMessage(room.code, { slot, text, at: t });
+          let media = null;
+          if (msg.mediaId != null) {
+            const info = await store.mediaInfo(msg.mediaId | 0);
+            if (!info || info.code !== room.code || info.slot !== slot) { e = 'That file did not upload. Try again'; break; }
+            const kind = info.mime.startsWith('image/') ? 'image' : 'voice';
+            media = { kind, mediaId: info.id };
+            if (kind === 'voice') media.dur = Math.max(0, Math.min(60, Number(msg.dur) || 0));
+          }
+          if (!text && !media) { e = 'Type a message first'; break; }
+          const row = await store.appendMessage(room.code, { slot, text: media ? '' : text, at: t, ...(media || {}) });
           const other = G.other(slot);
           const watching = socketsFor(room.code).some(([sock, c]) => c.slot === other && c.watching && sock.readyState === 1);
           if (!watching) room.chatUnseen[other]++;
@@ -222,7 +233,8 @@ function createApp(opts = {}) {
       case 'sync': break;
       default: {
         if (!room.members.b) { e = 'Waiting for your person to join'; break; }
-        if (msg.t === 'daily.lock') e = G.dailyLock(room, slot, msg, t);
+        if (X.PREFIX[msg.t.split('.')[0]]) e = X.handle(room, slot, msg, t);
+        else if (msg.t === 'daily.lock') e = G.dailyLock(room, slot, msg, t);
         else if (msg.t === 'wyr.pick') e = G.wyrPick(room, slot, msg);
         else if (msg.t === 'wyr.next') G.wyrNext(room.games.wyr);
         else if (msg.t.startsWith('q21.')) e = G.q21(room, slot, msg);
@@ -241,14 +253,58 @@ function createApp(opts = {}) {
     sockets.set(ws, { code: room.code, slot });
   }
 
+  // ---------- photos + voice notes (HTTP, because WebSocket messages are capped at 8 KB) ----------
+  // Auth = the same room code + secret token the phone already keeps; sent as headers, never in the URL.
+  function json(res, code, obj) { if (res.headersSent) return; res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); }
+  function authed(req) {
+    const code = String(req.headers['x-room'] || '').toUpperCase(); const token = String(req.headers['x-token'] || '');
+    const room = rooms[code]; if (!room || !token) return null;
+    for (const s of ['a', 'b']) {
+      const m = room.members[s];
+      if (m && m.token.length === token.length && crypto.timingSafeEqual(Buffer.from(m.token), Buffer.from(token))) return { room, slot: s };
+    }
+    return null;
+  }
+  async function media(req, res, url) {
+    const who = authed(req); if (!who) return json(res, 403, { error: 'Not in this room' });
+    if (req.method === 'POST' && url.pathname === '/api/media') {
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      if (limited('media:' + who.room.code + who.slot, 30, 600e3) || limited('mediaip:' + ip, 60, 600e3)) return json(res, 429, { error: 'Lots of uploads. Wait a few minutes' });
+      if (!who.room.members.b) return json(res, 400, { error: 'Your person has not joined yet' });
+      const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (![...MEDIA_TYPES.image, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: 'Only photos and voice notes' });
+      const limit = mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
+      if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return json(res, 413, { error: 'That file is too big' }); }
+      const chunks = []; let size = 0; let tooBig = false;
+      await new Promise((resolve, reject) => {
+        req.on('data', (c) => { size += c.length; if (size > limit) { tooBig = true; req.destroy(); resolve(); } else chunks.push(c); });
+        req.on('end', resolve); req.on('error', reject);
+      }).catch(() => {});
+      if (tooBig) return json(res, 413, { error: 'That file is too big' });
+      if (!size) return json(res, 400, { error: 'Empty file' });
+      const id = await store.saveMedia(who.room.code, who.slot, mime, Buffer.concat(chunks), now());
+      return json(res, 200, { id });
+    }
+    const m = url.pathname.match(/^\/api\/media\/(\d+)$/);
+    if (req.method === 'GET' && m) {
+      const row = await store.getMedia(Number(m[1]));
+      if (!row || row.code !== who.room.code) return json(res, 404, { error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.data.length, 'Cache-Control': 'private, max-age=604800', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(row.data);
+    }
+    return json(res, 404, { error: 'Not found' });
+  }
+
   // ---------- http ----------
   const server = http.createServer((req, res) => {
     const headers = {
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://open.spotify.com; style-src 'self' 'unsafe-inline'; script-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+      'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
     };
     let url; try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+    if (url.pathname.startsWith('/api/media')) { media(req, res, url).catch((e) => { console.error('media error', e.message); json(res, 500, { error: 'Something went wrong' }); }); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';

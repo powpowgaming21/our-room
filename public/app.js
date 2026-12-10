@@ -3,7 +3,7 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'games', 'stats', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
+  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
   const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
 
   function h(tag, props, ...kids) {
@@ -66,6 +66,7 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopTyping(); });
   const go = (v) => {
     const from = view();
+    if (S.mini && !MINI_VIEWS().includes(v)) { S.mini = false; if (v !== 'chat') leaveChat(); }
     if (v === 'chat' && from !== 'chat') enterChat();
     if (v !== 'chat' && from === 'chat') leaveChat();
     if (v === 'home') { history.replaceState(null, '', location.pathname); render(); }
@@ -74,6 +75,7 @@
   let lastView = view();
   window.addEventListener('hashchange', () => {
     if (lastView === 'chat' && view() !== 'chat') { tx({ t: 'chat.away' }); stopTyping(); } // phone's back button
+    if (S.mini && !MINI_VIEWS().includes(view())) { S.mini = false; if (view() !== 'chat') { tx({ t: 'chat.away' }); stopTyping(); } }
     if (view() === 'chat' && lastView !== 'chat') enterChat();
     lastView = view(); render();
   });
@@ -89,7 +91,7 @@
     const mine = ws;
     ws.onopen = () => {
       S.conn = 'online'; S.tries = 0; lastMsg = Date.now();
-      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token }); if (view() === 'chat') { S.chat.loaded = false; S.chat.loading = false; enterChat(); } }
+      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token }); if (view() === 'chat' || S.mini) { S.chat.loaded = false; S.chat.loading = false; enterChat(); } }
       render();
     };
     ws.onmessage = (e) => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
@@ -119,7 +121,7 @@
       S.session = { code: m.code, token: m.token }; ls.set('session', S.session); S.busy = false; S.notice = '';
     } else if (m.t === 'room') {
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
-      S.room = m.room; render(); checkHearts();
+      S.room = m.room; if (m.room.theme) applyTheme(m.room.theme); render(); checkHearts();
     } else if (m.t === 'chat') {
       if (m.prepend) {
         const ids = new Set(S.chat.messages.map((x) => x.id));
@@ -132,7 +134,7 @@
       S.chat.hasMore = m.hasMore; S.chat.loaded = true; S.chat.loading = false; render();
     } else if (m.t === 'chat.msg') {
       if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages.push(m.message);
-      if (view() === 'chat') tx({ t: 'chat.seen' });
+      if (view() === 'chat' || S.mini) { tx({ t: 'chat.seen' }); S.chat.stickBottom = true; }
       render();
     } else if (m.t === 'typing') {
       S.partnerTyping = !!m.on; render();
@@ -304,7 +306,19 @@
         h('span', { class: 'grow' }, h('b', null, 'Games'), h('span', { class: 'muted small' }, turns ? turns + (turns === 1 ? ' game is' : ' games are') + ' waiting on you' : '15 games to play together')),
         turns ? h('span', { class: 'badge' }, String(turns)) : null,
         h('span', { class: 'chev' }, '›')),
+      h('h2', null, 'Just us'),
+      h('div', { class: 'grid2' }, cozyTiles(r).map((t) => h('button', { class: 'tile cozy-' + t.v, onclick: t.on || (() => go(t.v)) },
+        t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
       installHint(), tabbar(r));
+  }
+  function cozyTiles(r) {
+    const g = r.pet; const n = r.notes; const w = r.watch;
+    return [
+      { v: 'surprise', e: '🎁', t: 'Surprise!', d: 'Send ' + r.partner.name + ' something cute', on: sendSurprise },
+      { v: 'pet', e: g.adopted ? g.kind : '🥚', t: g.adopted ? g.name : 'Our pet', d: g.adopted ? (MOOD[g.mood] || MOOD.okay)[1] + ' ' + g.happiness + '% happy' : 'Adopt a little friend', b: g.adopted && g.happiness < 40 ? 'Needs you' : (!g.adopted ? 'New' : null) },
+      { v: 'notes', e: '💌', t: 'Love notes', d: n.waiting ? n.waiting + ' sealed for later' : 'Leave a sweet note', b: n.unread ? n.unread + ' new' : null },
+      { v: 'watch', e: '🍿', t: 'Watch & listen', d: w.items.length ? w.items.length + ' on our list' : 'Songs and videos to share', b: w.countdown ? 'Playing!' : null },
+    ];
   }
   function q21Badge(r) {
     const g = r.q21; const p = r.partner.name;
@@ -867,15 +881,156 @@
     const date = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(d);
     return date + ' · ' + time;
   }
-  function sendChat() {
-    const text = draft('c-text'); if (!text) return toast('Type a message first');
+  function sendChat(id) {
+    id = id || 'c-text';
+    const text = draft(id); if (!text) return toast('Type a message first');
     S.chat.stickBottom = true;
     stopTyping();
     act({ t: 'chat.send', text });
-    clearDraft('c-text');
+    clearDraft(id);
     render();
-    const el = $('c-text'); if (el) el.focus();
+    const el = $(id); if (el) el.focus();
   }
+
+  // ---- photos + voice notes: bytes go over HTTP (stored in the database), the chat message just points at them ----
+  const MEDIA = new Map(); // id -> { url, err }
+  const authHeaders = () => ({ 'X-Room': S.session.code, 'X-Token': S.session.token });
+  function mediaUrl(id) {
+    const m = MEDIA.get(id);
+    if (m) return m.url || null;
+    MEDIA.set(id, {});
+    fetch('/api/media/' + id, { headers: authHeaders() }).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then((b) => { MEDIA.set(id, { url: URL.createObjectURL(b) }); render(); })
+      .catch(() => { MEDIA.set(id, { err: true }); setTimeout(() => MEDIA.delete(id), 15000); render(); });
+    return null;
+  }
+  async function upload(blob, type) {
+    const r = await fetch('/api/media', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': type }, body: blob });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed');
+    return j.id;
+  }
+  function loadImage(file) {
+    return new Promise((res, rej) => { const u = URL.createObjectURL(file); const im = new Image(); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('bad image')); }; im.src = u; });
+  }
+  async function compressImage(file) {
+    const im = await loadImage(file);
+    let max = 1280, q = 0.82, blob = null;
+    for (let i = 0; i < 6; i++) {
+      const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+      if (blob && blob.size <= 450 * 1024) break;
+      max = Math.round(max * 0.8); q = Math.max(0.6, q - 0.06);
+    }
+    return blob;
+  }
+  function pickPhoto() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      S.sending = 'photo'; render();
+      try {
+        const blob = await compressImage(f);
+        const id = await upload(blob, 'image/jpeg');
+        S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id });
+      } catch (e) { toast(e.message === 'bad image' ? 'Couldn’t read that photo. Try a JPG or PNG' : e.message); }
+      S.sending = null; render();
+    };
+    inp.click();
+  }
+  // voice: tap 🎤 to record, tap ✓ to send, ✕ to cancel; stops by itself at 60s
+  const REC = { rec: null, stream: null, start: 0, timer: null, chunks: [], cancel: false };
+  const VOICE_MAX = 60;
+  function voiceMime() {
+    if (!window.MediaRecorder) return null;
+    for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) if (MediaRecorder.isTypeSupported(t)) return t;
+    return '';
+  }
+  async function startVoice() {
+    const mime = voiceMime();
+    if (mime === null || !navigator.mediaDevices) return toast('This browser can’t record voice notes');
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { return toast('Allow the microphone to send voice notes 🎤'); }
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    Object.assign(REC, { rec, stream, start: Date.now(), chunks: [], cancel: false });
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) REC.chunks.push(e.data); };
+    rec.onstop = async () => {
+      clearInterval(REC.timer); stream.getTracks().forEach((t) => t.stop());
+      const dur = Math.min(VOICE_MAX, (Date.now() - REC.start) / 1000);
+      const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+      const blob = new Blob(REC.chunks, { type });
+      REC.rec = null; render();
+      if (REC.cancel) return;
+      if (dur < 0.7 || !blob.size) return toast('Hold on a little longer to record');
+      S.sending = 'voice'; render();
+      try { const id = await upload(blob, type); S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, dur: Math.round(dur * 10) / 10 }); }
+      catch (e) { toast(e.message); }
+      S.sending = null; render();
+    };
+    rec.start(250);
+    REC.timer = setInterval(() => { if ((Date.now() - REC.start) / 1000 >= VOICE_MAX) stopVoice(false); else render(); }, 500);
+    render();
+  }
+  function stopVoice(cancel) { if (!REC.rec) return; REC.cancel = !!cancel; try { REC.rec.stop(); } catch {} }
+  const fmtDur = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  // one shared player so only one voice note plays at a time
+  const PLAY = { id: null, audio: null };
+  function playVoice(id) {
+    if (PLAY.id === id && PLAY.audio) { if (PLAY.audio.paused) PLAY.audio.play().catch(() => {}); else PLAY.audio.pause(); render(); return; }
+    if (PLAY.audio) PLAY.audio.pause();
+    let url = mediaUrl(id);
+    if (!url) {
+      PLAY.want = id; toast('Loading the voice note…');
+      const end = Date.now() + 15000;
+      const wait = () => { const m = MEDIA.get(id) || {}; if (PLAY.want !== id) return; if (m.url) { PLAY.want = null; playVoice(id); } else if (!m.err && Date.now() < end) setTimeout(wait, 120); else toast('Couldn’t load this voice note'); };
+      return void setTimeout(wait, 120);
+    }
+    PLAY.want = null;
+    const a = new Audio(url); PLAY.id = id; PLAY.audio = a;
+    a.ontimeupdate = () => { const bar = document.querySelector('[data-vbar="' + id + '"]'); const m = S.chat.messages.find((x) => x.mediaId === id); const d = (m && m.dur) || a.duration || 1; if (bar) bar.style.width = Math.min(100, (a.currentTime / d) * 100) + '%'; };
+    a.onended = a.onpause = () => render();
+    a.play().then(render).catch(() => toast('Couldn’t play this voice note on this phone'));
+  }
+  function msgBody(m) {
+    if (m.kind === 'image') {
+      const u = mediaUrl(m.mediaId); const st = MEDIA.get(m.mediaId) || {};
+      return u ? h('img', { class: 'chat-img', src: u, alt: 'photo', onclick: () => { S.viewer = u; render(); } })
+        : h('div', { class: 'chat-img ph' }, st.err ? 'Photo couldn’t load' : 'Loading photo…');
+    }
+    if (m.kind === 'voice') {
+      mediaUrl(m.mediaId); // fetch ahead so a tap plays right away
+      const playing = PLAY.id === m.mediaId && PLAY.audio && !PLAY.audio.paused;
+      return h('div', { class: 'voice' }, h('button', { class: 'vplay', 'aria-label': playing ? 'Pause voice note' : 'Play voice note', onclick: () => playVoice(m.mediaId) }, playing ? '❚❚' : '▶'),
+        h('div', { class: 'vtrack' }, h('i', { 'data-vbar': String(m.mediaId), style: 'width:' + (PLAY.id === m.mediaId && PLAY.audio ? Math.min(100, (PLAY.audio.currentTime / (m.dur || 1)) * 100) : 0) + '%' })),
+        h('span', { class: 'vdur' }, '🎤 ' + fmtDur(m.dur || 0)));
+    }
+    return m.text;
+  }
+  function bubble(r, m) {
+    const mine = m.slot === r.slot; const who = mine ? r.me : r.partner;
+    return h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : ''), style: '--c:' + who.color },
+      h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at)), msgBody(m));
+  }
+  const draftShown = {};
+  function composer(r, id) {
+    draftShown[id] = !!draft(id);
+    if (REC.rec) {
+      const s = Math.min(VOICE_MAX, (Date.now() - REC.start) / 1000);
+      return h('div', { class: 'chat-compose rec' },
+        h('button', { class: 'iconbtn', 'aria-label': 'Cancel recording', onclick: () => stopVoice(true) }, '✕'),
+        h('div', { class: 'recbar grow' }, h('span', { class: 'rdot' }), 'Recording ' + fmtDur(s) + ' / 1:00'),
+        h('button', { class: 'btn primary small', 'aria-label': 'Send voice note', onclick: () => stopVoice(false) }, 'Send 🎤'));
+    }
+    return h('div', { class: 'chat-compose' },
+      h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, '📷'),
+      field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); if (!v.trim() !== !draftShown[id]) render(); } }),
+      draft(id) ? h('button', { class: 'btn primary small', onclick: () => sendChat(id), 'aria-label': 'Send' }, 'Send')
+        : h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤'));
+  }
+  const typingLine = (p) => S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null;
   function chat(r) {
     const p = r.partner;
     const loadOlder = () => {
@@ -883,13 +1038,6 @@
       S.chat.loading = true;
       tx({ t: 'chat.load', before: S.chat.messages[0].id });
     };
-    const bubbles = S.chat.messages.map((m) => {
-      const mine = m.slot === r.slot;
-      const who = mine ? r.me : p;
-      return h('div', { class: 'bubble' + (mine ? ' me' : ' them'), style: '--c:' + who.color },
-        h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at)),
-        m.text);
-    });
     return h('div', { class: 'chat-screen' },
       back('Chat'),
       h('div', { class: 'chat-list', id: 'chat-list', onscroll: (e) => { if (e.target.scrollTop < 64) loadOlder(); } },
@@ -897,11 +1045,177 @@
         S.chat.hasMore && !S.chat.loading ? h('button', { class: 'btn ghost small', style: 'width:auto;margin:0 auto', onclick: loadOlder }, 'Load earlier') : null,
         !S.chat.loaded && S.chat.loading ? h('p', { class: 'wait' }, 'Opening your chat…') : null,
         S.chat.loaded && !S.chat.messages.length ? h('p', { class: 'muted center', style: 'margin:auto' }, 'No messages yet. Say hi 💌') : null,
-        bubbles,
-        S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null),
-      h('div', { class: 'chat-compose' },
-        field('c-text', { multiline: true, placeholder: 'Message ' + p.name + '…', max: 800, cls: 'chat-input', onEnter: sendChat, oninput: (v) => typing(!!v.trim()) }),
-        h('button', { class: 'btn primary small', onclick: sendChat, 'aria-label': 'Send' }, 'Send')));
+        S.chat.messages.map((m) => bubble(r, m)),
+        typingLine(p)),
+      composer(r, 'c-text'));
+  }
+  // ---- small chat panel that floats over games, so you can talk while you play ----
+  const MINI_VIEWS = () => [...GAME_VIEWS, 'watch', 'pet'];
+  function openMini() { S.mini = true; S.chat.stickBottom = true; enterChat(); render(); }
+  function closeMini() { if (!S.mini) return; S.mini = false; leaveChat(); render(); }
+  function miniChat(r) {
+    if (!MINI_VIEWS().includes(view())) return null;
+    const unread = r.chat && r.chat.unread;
+    if (!S.mini) return h('button', { class: 'mini-fab', 'aria-label': 'Open chat', onclick: openMini }, '💬', unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : null);
+    const msgs = S.chat.messages.slice(-60);
+    return h('div', { class: 'mini-chat', role: 'dialog', 'aria-label': 'Chat' },
+      h('div', { class: 'mini-head' }, h('span', null, r.partner.emoji), h('b', { class: 'grow' }, 'Chat with ' + r.partner.name),
+        h('button', { class: 'iconbtn sm', 'aria-label': 'Open full chat', onclick: () => { S.mini = false; go('chat'); } }, '⤢'),
+        h('button', { class: 'iconbtn sm', 'aria-label': 'Close chat', onclick: closeMini }, '✕')),
+      h('div', { class: 'mini-list', id: 'mini-list' },
+        !S.chat.loaded ? h('p', { class: 'wait small' }, 'Opening chat…') : (!msgs.length ? h('p', { class: 'muted small center' }, 'No messages yet. Say hi 💌') : null),
+        msgs.map((m) => bubble(r, m)), typingLine(r.partner)),
+      composer(r, 'm-text'));
+  }
+  function viewer() {
+    if (!S.viewer) return null;
+    return h('div', { class: 'viewer', onclick: () => { S.viewer = null; render(); } }, h('img', { src: S.viewer, alt: 'photo' }), h('button', { class: 'iconbtn', 'aria-label': 'Close photo' }, '✕'));
+  }
+
+  // ----- surprise popup -----
+  const SURPRISE_EMOJI = { hearts: ['💗', '💖', '💞', '💕'], kisses: ['😘', '💋', '💗'], sparkles: ['✨', '⭐', '💫'], flowers: ['🌸', '🌷', '🌹', '💐'] };
+  let surpriseShown = '';
+  function renderSurprise() {
+    const r = S.room; let el = $('surprise-pop');
+    const list = r && r.partner && r.surprises ? r.surprises : [];
+    if (!list.length || document.visibilityState !== 'visible') { if (el) el.remove(); return; }
+    const s = list[list.length - 1]; const key = s.at + s.text;
+    if (key !== surpriseShown) {
+      surpriseShown = key;
+      const em = SURPRISE_EMOJI[s.anim] || SURPRISE_EMOJI.hearts;
+      for (let i = 0; i < 14; i++) setTimeout(() => floatHearts(1, em[i % em.length]), i * 90);
+      if (navigator.vibrate) navigator.vibrate([40, 30, 40, 30, 80]);
+    }
+    const close = () => { tx({ t: 'surprise.seen' }); S.room.surprises = []; renderSurprise(); };
+    const fresh = h('div', { id: 'surprise-pop', class: 'surprise-bg', onclick: (e) => { if (e.target.id === 'surprise-pop') close(); } },
+      h('div', { class: 'surprise pop' }, h('div', { class: 'big' }, s.e), h('div', { class: 'muted small' }, '🎁 A surprise from ' + r.partner.name + (list.length > 1 ? ' (+' + (list.length - 1) + ' more)' : '')),
+        h('div', { class: 'q' }, s.text), h('button', { class: 'btn primary', onclick: close }, 'Aww 💞')));
+    if (el) morph(el, fresh); else document.body.appendChild(fresh);
+  }
+  let lastSurpriseSent = 0;
+  function sendSurprise() {
+    if (Date.now() - lastSurpriseSent < 400) return; lastSurpriseSent = Date.now();
+    act({ t: 'surprise' }); floatHearts(5, '🎁'); toast('Surprise sent to ' + S.room.partner.name + ' 🎁');
+  }
+
+  // ----- virtual pet -----
+  const MOOD = { ecstatic: ['Over the moon!', '🤩'], happy: ['Happy and cozy', '😊'], okay: ['Doing okay', '🙂'], sad: ['Feeling a bit lonely', '🥺'], miserable: ['Needs you both!', '😢'] };
+  function pet(r) {
+    const g = r.pet; const p = r.partner;
+    if (!g.adopted) {
+      const d = S.petDraft || (S.petDraft = { kind: g.kinds[0] });
+      const adopt = () => act({ t: 'pet.adopt', kind: d.kind, name: draft('pet-name') || 'Bean' });
+      return h('div', { class: 'stack' }, back('Our pet'),
+        h('div', { class: 'card stack center' }, h('div', { class: 'pet-big' }, d.kind), h('h2', null, 'Adopt a little friend'),
+          h('p', { class: 'muted' }, 'You both take care of it. Feed it, play with it and cuddle it. The more you both visit, the happier it gets.'),
+          h('div', { class: 'picker' }, g.kinds.map((k) => h('button', { class: k === d.kind ? 'sel' : '', onclick: () => { d.kind = k; render(); } }, k))),
+          field('pet-name', { placeholder: 'Name it (e.g. Mochi)', max: 20, enter: 'go', onEnter: adopt }),
+          h('button', { class: 'btn primary', onclick: adopt }, 'Adopt 💞')));
+    }
+    const recent = g.lastAct && Date.now() + S.skew - g.lastAct.at < 4000;
+    const bar = (label, e, v) => h('div', { class: 'pbar' }, h('span', null, e + ' ' + label), h('div', { class: 'ptrack' }, h('i', { class: v < 30 ? 'low' : '', style: 'width:' + v + '%' })), h('b', null, v + '%'));
+    const who = (s) => (s === r.slot ? 'You' : p.name);
+    const [moodTxt, moodE] = MOOD[g.mood] || MOOD.okay;
+    return h('div', { class: 'stack' }, back('Our pet'),
+      h('div', { class: 'card stack center pet-card' },
+        h('div', { class: 'row', style: 'justify-content:center' }, h('h2', null, g.name), h('span', { class: 'streak' }, 'Lv ' + g.level)),
+        h('div', { class: 'pet-stage' },
+          recent ? h('div', { class: 'pet-say pop' }, g.lastAct.say) : null,
+          h('div', { class: 'pet-big ' + g.mood + (recent ? ' bounce' : '') }, g.kind),
+          recent ? h('div', { class: 'pet-item' }, g.lastAct.item) : null),
+        h('div', { class: 'muted' }, moodE + ' ' + moodTxt + ' · happiness ' + g.happiness + '%'),
+        recent ? h('div', { class: 'small muted' }, who(g.lastAct.slot) + ' ' + ({ feed: 'fed', play: 'played with', cuddle: 'cuddled' })[g.lastAct.act] + ' ' + g.name) : null),
+      h('div', { class: 'card stack' }, bar('Full', '🍪', g.food), bar('Fun', '🎈', g.fun), bar('Love', '💗', g.love),
+        h('div', { class: 'ptrack xp' }, h('i', { style: 'width:' + Math.min(100, Math.round((g.xp / g.nextAt) * 100)) + '%' })), h('div', { class: 'muted small center' }, g.xp + ' / ' + g.nextAt + ' xp to level ' + (g.level + 1))),
+      h('div', { class: 'three' },
+        h('button', { class: 'btn soft', onclick: () => act({ t: 'pet.feed' }) }, '🍪 Feed'),
+        h('button', { class: 'btn soft', onclick: () => act({ t: 'pet.play' }) }, '🎈 Play'),
+        h('button', { class: 'btn soft', onclick: () => act({ t: 'pet.cuddle' }) }, '💗 Cuddle')),
+      h('p', { class: 'muted small center' }, 'Care given: you ' + (g.acts[r.slot] || 0) + ' · ' + p.name + ' ' + (g.acts[r.slot === 'a' ? 'b' : 'a'] || 0) + '. ' + g.name + ' gets hungry and bored over time, so check in every day.'));
+  }
+
+  // ----- love notes -----
+  const fmtWhen = (ts) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
+  function notesView(r) {
+    const n = r.notes; const p = r.partner;
+    const d = S.noteDraft || (S.noteDraft = { color: 'pink', later: false, when: '' });
+    const send = () => {
+      const text = draft('note-text'); if (!text) return toast('Write something sweet first');
+      let openAt = null;
+      if (d.later) { if (!d.when) return toast('Pick when it can be opened'); openAt = new Date(d.when).getTime(); if (!(openAt > Date.now())) return toast('Pick a time in the future'); }
+      act({ t: 'note.send', text, color: d.color, openAt }); clearDraft('note-text'); d.later = false; d.when = ''; toast(openAt ? 'Sealed until ' + fmtWhen(openAt) + ' 💌' : 'Note sent 💌');
+    };
+    const tab = S.noteTab || 'inbox';
+    const env = (x) => {
+      if (x.locked) return h('div', { class: 'note sealed ' + x.color }, h('div', { class: 'ne' }, '🔒'), h('div', null, h('b', null, 'A note from ' + p.name), h('div', { class: 'small muted' }, 'Opens ' + fmtWhen(x.openAt))));
+      if (!x.opened) return h('button', { class: 'note sealed ' + x.color + ' wiggle', onclick: () => act({ t: 'note.open', id: x.id }) }, h('div', { class: 'ne' }, '💌'), h('div', null, h('b', null, 'New note from ' + p.name), h('div', { class: 'small muted' }, 'Tap to open')));
+      return h('div', { class: 'note paper ' + x.color }, h('div', { class: 'ntext' }, x.text), h('div', { class: 'small nmeta' }, '— ' + p.emoji + ' ' + p.name + ' · ' + fmtWhen(x.at)));
+    };
+    const sentItem = (x) => h('div', { class: 'note paper ' + x.color + ' sent' }, h('div', { class: 'ntext' }, x.text),
+      h('div', { class: 'row small nmeta' }, h('span', { class: 'grow' }, x.opened ? '✅ Opened ' + fmtWhen(x.opened) : x.openAt && x.openAt > Date.now() + S.skew ? '🔒 Opens ' + fmtWhen(x.openAt) : '📬 Not opened yet'),
+        !x.opened ? h('button', { class: 'linkbtn', onclick: () => { if (confirm('Take this note back?')) act({ t: 'note.delete', id: x.id }); } }, 'Take back') : null));
+    return h('div', { class: 'stack' }, back('Love notes'),
+      h('div', { class: 'card stack' }, h('b', null, 'Write ' + p.name + ' a note 💌'),
+        field('note-text', { multiline: true, placeholder: 'Something sweet, a memory, a promise…', max: 1000 }),
+        h('div', { class: 'row' }, ['pink', 'peach', 'lilac', 'mint', 'sky'].map((c) => h('button', { class: 'nchip ' + c + (d.color === c ? ' sel' : ''), 'aria-label': c + ' paper', onclick: () => { d.color = c; render(); } })),
+          h('label', { class: 'later grow' }, h('input', { type: 'checkbox', checked: d.later || null, onclick: (e) => { d.later = e.target.checked; render(); } }), ' Open later')),
+        d.later ? h('input', { type: 'datetime-local', class: 'dt', value: d.when, oninput: (e) => { d.when = e.target.value; } }) : null,
+        h('button', { class: 'btn primary', onclick: send }, d.later ? 'Seal it 🔒' : 'Send note 💌')),
+      h('div', { class: 'seg' }, h('button', { class: tab === 'inbox' ? 'on' : '', onclick: () => { S.noteTab = 'inbox'; render(); } }, 'For you' + (n.unread ? ' (' + n.unread + ')' : '')),
+        h('button', { class: tab === 'sent' ? 'on' : '', onclick: () => { S.noteTab = 'sent'; render(); } }, 'You sent')),
+      tab === 'inbox' ? (n.inbox.length ? n.inbox.map(env) : h('p', { class: 'muted center' }, 'No notes yet. Maybe write one first 😉'))
+        : (n.sent.length ? n.sent.map(sentItem) : h('p', { class: 'muted center' }, 'You haven’t sent any notes yet.')));
+  }
+
+  // ----- watch / listen together -----
+  function watch(r) {
+    const w = r.watch; const p = r.partner;
+    const add = () => { const u = draft('w-url'); if (!u) return toast('Paste a link first'); act({ t: 'watch.add', url: u, title: draft('w-title') }); clearDraft('w-url'); clearDraft('w-title'); };
+    const cur = w.items.find((x) => x.id === w.now);
+    const by = (s) => (s === r.slot ? 'you' : p.name);
+    let cd = null;
+    if (w.countdown && cur && w.countdown.id === cur.id) {
+      const left = Math.ceil((w.countdown.at - (Date.now() + S.skew)) / 1000);
+      if (left > 0) cd = h('div', { class: 'countdown pop' }, h('b', null, String(left)), h('span', null, 'Press play together…'));
+      else if (left > -3) cd = h('div', { class: 'countdown go pop' }, h('b', null, '▶'), h('span', null, 'Play now!'));
+    }
+    const ico = (x) => (x.kind === 'music' ? '🎵' : x.kind === 'video' ? '🎬' : '🔗');
+    return h('div', { class: 'stack' }, back('Watch & listen'),
+      cur ? h('div', { class: 'card stack nowplaying' }, h('div', { class: 'row' }, h('b', { class: 'grow' }, 'Now playing: ' + (cur.title || cur.src)), h('button', { class: 'linkbtn', onclick: () => act({ t: 'watch.stop' }) }, 'Stop')),
+        cur.embed ? h('div', { class: 'embed ' + cur.kind }, h('iframe', { src: cur.embed, title: cur.title || cur.src, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: true, loading: 'lazy', referrerpolicy: 'strict-origin-when-cross-origin' }))
+          : h('a', { class: 'btn soft', href: cur.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open on ' + cur.src + ' ↗'),
+        cd, h('p', { class: 'muted small center' }, 'Each of you presses play on your own phone when the countdown ends.')) : null,
+      h('div', { class: 'card stack' }, h('b', null, 'Add something to watch or listen to'),
+        field('w-url', { placeholder: 'Paste a YouTube, Spotify or any link', max: 500, caps: 'none', enter: 'go', onEnter: add }),
+        field('w-title', { placeholder: 'Name it (optional)', max: 80 }),
+        h('button', { class: 'btn primary', onclick: add }, 'Add to our list')),
+      w.items.length ? h('div', { class: 'stack' }, w.items.slice().reverse().map((x) => h('div', { class: 'witem' + (x.done ? ' done' : '') + (w.now === x.id ? ' on' : '') },
+        h('div', { class: 'row' }, h('span', { class: 'wico' }, ico(x)), h('div', { class: 'grow', style: 'min-width:0' }, h('b', { class: 'wtitle' }, x.title || x.url.replace(/^https?:\/\/(www\.)?/, '')), h('div', { class: 'muted small' }, x.src + ' · added by ' + by(x.by)))),
+        h('div', { class: 'row wbtns' },
+          h('button', { class: 'btn primary small', onclick: () => act({ t: 'watch.play', id: x.id }) }, '▶ Together'),
+          h('a', { class: 'btn soft small', href: x.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗'),
+          h('button', { class: 'btn soft small', 'aria-label': 'Mark watched', onclick: () => act({ t: 'watch.done', id: x.id }) }, x.done ? '↩️' : '✅'),
+          h('button', { class: 'btn soft small', 'aria-label': 'Remove', onclick: () => { if (confirm('Remove this from the list?')) act({ t: 'watch.remove', id: x.id }); } }, '🗑'))))) : h('p', { class: 'muted center' }, 'Your list is empty. Add a song or video you want to enjoy together 🍿'));
+  }
+  setInterval(() => { const w = S.room && S.room.watch; if (w && w.countdown && view() === 'watch' && w.countdown.at - (Date.now() + S.skew) > -3500) render(); }, 250);
+
+  // ----- themes -----
+  const THEMES = [['cozy', '🕯️', 'Cozy'], ['holiday', '🎄', 'Holiday'], ['rose', '🌹', 'Rose'], ['ocean', '🌊', 'Ocean'], ['lavender', '💜', 'Lavender'], ['mint', '🌿', 'Mint']];
+  function applyTheme(t) {
+    t = THEMES.some((x) => x[0] === t) ? t : 'cozy';
+    if (document.body.dataset.theme === t) return;
+    document.body.dataset.theme = t; ls.set('theme', t);
+    let snow = $('snow');
+    if (t === 'holiday' && !snow) {
+      snow = h('div', { id: 'snow', 'aria-hidden': 'true' });
+      for (let i = 0; i < 28; i++) { const f = h('i', null, i % 3 ? '•' : '❄'); f.style.left = (Math.random() * 100) + '%'; f.style.animationDuration = (7 + Math.random() * 9) + 's'; f.style.animationDelay = (-Math.random() * 14) + 's'; f.style.fontSize = (8 + Math.random() * 12) + 'px'; f.style.opacity = String(0.35 + Math.random() * 0.5); snow.appendChild(f); }
+      document.body.appendChild(snow);
+    } else if (t !== 'holiday' && snow) snow.remove();
+  }
+  applyTheme(ls.get('theme', 'cozy'));
+  function themePicker(r) {
+    return h('div', { class: 'card stack' }, h('b', null, '🎨 Theme (just on your side)'),
+      h('div', { class: 'themes' }, THEMES.map(([k, e, l]) => h('button', { class: 'theme-chip t-' + k + (r.theme === k ? ' sel' : ''), onclick: () => { applyTheme(k); S.room.theme = k; act({ t: 'theme', theme: k }); } }, h('span', null, e), l))));
   }
 
   // ----- settings sheet -----
@@ -918,6 +1232,7 @@
         h('div', { class: 'picker' }, EMOJIS.map((e) => h('button', { class: e === d.emoji ? 'sel' : '', onclick: () => { d.emoji = e; render(); } }, e))),
         h('div', { class: 'colors' }, COLORS.map((c) => h('button', { class: c === d.color ? 'sel' : '', style: '--c:' + c, 'aria-label': 'colour ' + c, onclick: () => { d.color = c; render(); } }))),
         h('button', { class: 'btn primary', onclick: () => { act({ t: 'profile', name: (S.draft['s-name'] || d.name || '').trim() || me.name, emoji: d.emoji, color: d.color }); ls.set('profile', { ...d }); close(); toast('Saved ✨'); } }, 'Save'),
+        themePicker(r),
         h('div', { class: 'card stack' }, h('b', null, 'Room code'), h('div', { class: 'codebox' }, [...r.code].map((c) => h('span', null, c))),
           h('button', { class: 'btn soft', onclick: () => share(r.code) }, 'Share invite link')),
         standalone ? h('p', { class: 'muted small center' }, '✅ Installed on this phone') : h('div', { class: 'card stack' }, h('b', null, '📲 Put it on your home screen'),
@@ -947,11 +1262,11 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, games, stats, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
+    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
   }
   // popup on every other screen: top of the page, tap to open the chat
   function renderTypingPop() {
-    const show = !!(S.partnerTyping && S.room && S.room.partner && view() !== 'chat' && !S.sheet);
+    const show = !!(S.partnerTyping && S.room && S.room.partner && view() !== 'chat' && !S.mini && !S.sheet);
     let pop = $('typing-pop');
     if (!show) { if (pop) pop.remove(); return; }
     const p = S.room.partner;
@@ -966,10 +1281,17 @@
     const was = list ? { top: list.scrollTop, h: list.scrollHeight, bottom: list.scrollHeight - list.scrollTop - list.clientHeight < 80 } : null;
     const prepend = !!(S.chat && S.chat.prepend);
     const key = (S.session ? 's' : 'n') + (S.room ? 'r' + (S.room.partner ? 'p' : 'w') : '') + view() + (S.resuming ? 'x' : '') + (S.sheet || '');
-    const wrap = h('div', null, S.conn === 'offline' && (S.session || S.room) ? h('div', { class: 'conn' }, S.tries > 2 ? 'Reconnecting… the server may be waking up ☕' : 'Reconnecting…') : null, screen(), S.sheet === 'settings' && S.room ? settings(S.room) : null);
+    const live = S.room && S.room.partner && S.session;
+    const mini = $('mini-list');
+    const miniWas = mini ? mini.scrollHeight - mini.scrollTop - mini.clientHeight < 80 : true;
+    const wrap = h('div', null, S.conn === 'offline' && (S.session || S.room) ? h('div', { class: 'conn' }, S.tries > 2 ? 'Reconnecting… the server may be waking up ☕' : 'Reconnecting…') : null, screen(),
+      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
-    renderTypingPop();
+    renderTypingPop(); renderSurprise();
+    document.body.classList.toggle('minichat', !!(S.mini && live && MINI_VIEWS().includes(view())));
+    const mini2 = $('mini-list');
+    if (mini2 && (miniWas || S.chat.stickBottom)) mini2.scrollTop = mini2.scrollHeight;
     document.body.classList.toggle('chatting', view() === 'chat' && !!(S.room && S.room.partner) && !S.sheet);
     const list2 = $('chat-list');
     if (list2 && view() === 'chat' && S.chat) {
