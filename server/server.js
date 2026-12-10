@@ -40,6 +40,23 @@ function createApp(opts = {}) {
     return arr.length > max;
   }
 
+  // ---------- typing in chat (live only, never saved) ----------
+  const TYPING_TTL = opts.typingTtl || 5000;
+  const typingOn = new Set(); // "code:slot" that are typing right now
+  const typingTimers = new Map();
+  const toSlot = (code, slot, obj) => { for (const [sock, c] of socketsFor(code)) if (c.slot === slot) send(sock, obj); };
+  function setTyping(code, slot, on) {
+    const key = code + ':' + slot;
+    clearTimeout(typingTimers.get(key)); typingTimers.delete(key);
+    const was = typingOn.has(key);
+    if (on) {
+      typingOn.add(key);
+      const tm = setTimeout(() => setTyping(code, slot, false), TYPING_TTL); tm.unref(); typingTimers.set(key, tm);
+    } else typingOn.delete(key);
+    // tell the partner only when it changes; "still typing" pings just keep the timer alive
+    if (was !== on) toSlot(code, G.other(slot), { t: 'typing', on });
+  }
+
   // ---------- saving ----------
   function markDirty(code) {
     dirty.add(code);
@@ -186,7 +203,11 @@ function createApp(opts = {}) {
           const hist = await store.loadMessages(room.code, { beforeId, limit: 200 });
           send(ws, { t: 'chat', messages: hist.messages, hasMore: hist.hasMore, prepend: !!beforeId });
           changed = false;
+        } else if (msg.t === 'chat.typing') {
+          setTyping(room.code, slot, !!msg.on);
+          changed = false;
         } else if (msg.t === 'chat.send') {
+          setTyping(room.code, slot, false); // a sent message means they stopped typing
           if (limited('chat:' + room.code + slot, 40, 60e3)) { e = 'Slow down a little 💌'; break; }
           const text = G.clampMulti(msg.text, 800);
           if (!text) { e = 'Type a message first'; break; }
@@ -260,7 +281,7 @@ function createApp(opts = {}) {
       const c = sockets.get(ws); sockets.delete(ws);
       if (c && rooms[c.code]) {
         const room = rooms[c.code];
-        if (!isOnline(c.code, c.slot)) room.members[c.slot].lastSeen = now();
+        if (!isOnline(c.code, c.slot)) { room.members[c.slot].lastSeen = now(); setTyping(c.code, c.slot, false); }
         markDirty(c.code); broadcast(room);
       }
     });

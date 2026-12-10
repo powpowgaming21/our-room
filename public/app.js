@@ -36,6 +36,7 @@
     profile: ls.get('profile', { name: '', emoji: EMOJIS[0], color: COLORS[0] }),
     joinCode: '', resuming: false, notice: '', draft: {}, sheet: null, skew: 0, installEvt: null, tries: 0, busy: false,
     chat: { messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false },
+    partnerTyping: false,
   };
   const qp = new URLSearchParams(location.search);
   if (qp.get('join')) S.joinCode = qp.get('join').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -48,7 +49,21 @@
     if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
     tx({ t: 'chat.seen' });
   }
-  function leaveChat() { tx({ t: 'chat.away' }); }
+  function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); }
+  // tell the partner we're typing: one "on" per 2s while keys are pressed, "off" 3s after the last key, on send or on leaving
+  const TY = { on: false, lastSent: 0, idle: null };
+  function typing(on) {
+    if (on) {
+      const t = Date.now();
+      if (!TY.on || t - TY.lastSent > 2000) { tx({ t: 'chat.typing', on: true }); TY.lastSent = t; TY.on = true; }
+      clearTimeout(TY.idle); TY.idle = setTimeout(() => typing(false), 3000);
+    } else {
+      clearTimeout(TY.idle);
+      if (TY.on) { TY.on = false; tx({ t: 'chat.typing', on: false }); }
+    }
+  }
+  function stopTyping() { typing(false); }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopTyping(); });
   const go = (v) => {
     const from = view();
     if (v === 'chat' && from !== 'chat') enterChat();
@@ -56,7 +71,12 @@
     if (v === 'home') { history.replaceState(null, '', location.pathname); render(); }
     else location.hash = v;
   };
-  window.addEventListener('hashchange', () => { if (view() === 'chat') enterChat(); render(); });
+  let lastView = view();
+  window.addEventListener('hashchange', () => {
+    if (lastView === 'chat' && view() !== 'chat') { tx({ t: 'chat.away' }); stopTyping(); } // phone's back button
+    if (view() === 'chat' && lastView !== 'chat') enterChat();
+    lastView = view(); render();
+  });
 
   // ---------- connection ----------
   let ws = null, retry = null, beat = null, lastMsg = 0;
@@ -73,7 +93,7 @@
       render();
     };
     ws.onmessage = (e) => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
-    ws.onclose = () => { if (mine !== ws) return; S.conn = 'offline'; S.tries++; scheduleRetry(); render(); };
+    ws.onclose = () => { if (mine !== ws) return; S.conn = 'offline'; S.partnerTyping = false; TY.on = false; S.tries++; scheduleRetry(); render(); };
     ws.onerror = () => {};
     clearInterval(beat);
     beat = setInterval(() => {
@@ -114,7 +134,10 @@
       if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages.push(m.message);
       if (view() === 'chat') tx({ t: 'chat.seen' });
       render();
+    } else if (m.t === 'typing') {
+      S.partnerTyping = !!m.on; render();
     } else if (m.t === 'gone') {
+      S.partnerTyping = false;
       S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.chat = emptyChat();
       S.notice = 'That room is not available any more. You can start a fresh one.'; render();
     } else if (m.t === 'err') {
@@ -847,6 +870,7 @@
   function sendChat() {
     const text = draft('c-text'); if (!text) return toast('Type a message first');
     S.chat.stickBottom = true;
+    stopTyping();
     act({ t: 'chat.send', text });
     clearDraft('c-text');
     render();
@@ -873,9 +897,10 @@
         S.chat.hasMore && !S.chat.loading ? h('button', { class: 'btn ghost small', style: 'width:auto;margin:0 auto', onclick: loadOlder }, 'Load earlier') : null,
         !S.chat.loaded && S.chat.loading ? h('p', { class: 'wait' }, 'Opening your chat…') : null,
         S.chat.loaded && !S.chat.messages.length ? h('p', { class: 'muted center', style: 'margin:auto' }, 'No messages yet. Say hi 💌') : null,
-        bubbles),
+        bubbles,
+        S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null),
       h('div', { class: 'chat-compose' },
-        field('c-text', { multiline: true, placeholder: 'Message ' + p.name + '…', max: 800, cls: 'chat-input', onEnter: sendChat }),
+        field('c-text', { multiline: true, placeholder: 'Message ' + p.name + '…', max: 800, cls: 'chat-input', onEnter: sendChat, oninput: (v) => typing(!!v.trim()) }),
         h('button', { class: 'btn primary small', onclick: sendChat, 'aria-label': 'Send' }, 'Send')));
   }
 
@@ -924,6 +949,17 @@
     const v = view();
     return ({ home, games, stats, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
   }
+  // popup on every other screen: top of the page, tap to open the chat
+  function renderTypingPop() {
+    const show = !!(S.partnerTyping && S.room && S.room.partner && view() !== 'chat' && !S.sheet);
+    let pop = $('typing-pop');
+    if (!show) { if (pop) pop.remove(); return; }
+    const p = S.room.partner;
+    const fresh = h('button', { id: 'typing-pop', class: 'typing-pop', style: '--c:' + p.color, onclick: () => go('chat') },
+      h('span', { class: 'te2' }, p.emoji), h('span', { class: 'grow' }, h('b', null, p.name + ' is typing'), h('span', { class: 'tdots' }, h('i'), h('i'), h('i'))),
+      h('span', { class: 'muted small' }, 'Tap to open chat'));
+    if (pop) morph(pop, fresh); else document.body.appendChild(fresh);
+  }
   function render() {
     const app = $('app');
     const list = $('chat-list');
@@ -933,6 +969,7 @@
     const wrap = h('div', null, S.conn === 'offline' && (S.session || S.room) ? h('div', { class: 'conn' }, S.tries > 2 ? 'Reconnecting… the server may be waking up ☕' : 'Reconnecting…') : null, screen(), S.sheet === 'settings' && S.room ? settings(S.room) : null);
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
+    renderTypingPop();
     document.body.classList.toggle('chatting', view() === 'chat' && !!(S.room && S.room.partner) && !S.sheet);
     const list2 = $('chat-list');
     if (list2 && view() === 'chat' && S.chat) {

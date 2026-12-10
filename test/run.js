@@ -31,6 +31,7 @@ class Phone {
           this.chat.hasMore = m.hasMore;
         }
         if (m.t === 'chat.msg') { this.chat.messages.push(m.message); this.lastChat = m.message; }
+        if (m.t === 'typing') { this.typing = this.typing || []; this.typing.push(m.on); }
       });
       this.ws.on('open', res);
     });
@@ -328,7 +329,7 @@ class Phone {
   B.close(); await sleep(150);
   assert(A.room.partner.online === false && A.room.partner.lastSeen); ok('A sees B go offline with last-seen time');
   await A.send({ t: 'heart' });
-  const B2 = new Phone(port); await B2.connect();
+  let B2 = new Phone(port); await B2.connect();
   await B2.send({ t: 'resume', code: A.code, token: B.token });
   assert(B2.room && B2.room.me.name === 'Kit' && B2.room.hearts.unseen === 3 && B2.room.partner.online); ok('B reopens the app → resumed automatically, sees waiting hearts');
   await B2.send({ t: 'heart.seen' }); assert(B2.room.hearts.unseen === 0);
@@ -364,6 +365,24 @@ class Phone {
   assert(B2.chat.messages[0].text === 'n5'); ok('older messages are omitted until you scroll up');
   await B2.send({ t: 'chat.load', before: B2.chat.messages[0].id });
   assert(B2.chat.messages.length === 209 && B2.chat.messages[0].text === 'hey Kit 💞'); ok('loading older history prepends the rest');
+
+  console.log('Typing in chat');
+  await B2.send({ t: 'chat.typing', on: true });
+  await sleep(100);
+  assert(A.typing && A.typing.join() === 'true' && !B2.typing); ok('B starts typing → only A is told');
+  await B2.send({ t: 'chat.typing', on: true }); await sleep(80);
+  assert(A.typing.join() === 'true'); ok('repeat “still typing” pings don’t re-notify');
+  await B2.send({ t: 'chat.typing', on: false }); await sleep(80);
+  assert(A.typing.join() === 'true,false'); ok('B stops typing → A’s popup clears');
+  await B2.send({ t: 'chat.typing', on: true }); await sleep(80);
+  // a sent message also clears typing: checked in the browser test instead, so the stored-history counts below stay the same
+  await B2.send({ t: 'chat.typing', on: true }); await sleep(80);
+  B2.close(); await sleep(200);
+  assert(A.typing[A.typing.length - 1] === false); ok('B closing the app clears the typing popup');
+  B2 = new Phone(port); await B2.connect(); await B2.send({ t: 'resume', code: A.code, token: B.token });
+  await B2.send({ t: 'chat.typing', on: true }); await sleep(5200);
+  assert(A.typing[A.typing.length - 1] === false); ok('server clears it by itself 5s after the last typing ping');
+  await B2.send({ t: 'chat.typing', on: true }); await sleep(80); await B2.send({ t: 'chat.typing', on: false }); await sleep(80);
 
   console.log('Persistence (server restart)');
   const before = JSON.stringify({ d: B2.room.daily.history, w: B2.room.wyr.stats, q: B2.room.q21.score, t: B2.room.ttt.score });

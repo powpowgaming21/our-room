@@ -127,12 +127,32 @@ let n = 0; const ok = (m) => console.log('  ✓ ' + m);
   assert(timeOk); ok('bubbles show a sent time');
   await shot(A, '18-chat');
 
+  // ================= typing indicator =================
+  const hasPop = (p) => p.evaluate(() => !!document.getElementById('typing-pop'));
+  const waitGone = async (p, sel, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (!(await p.$(sel))) return true; await sleep(100); } return false; };
+  await clickText(B, '←'); // B goes back to Home, A stays in Chat
+  await A.click('#c-text'); await A.keyboard.type('are you there');
+  await waitText(B, 'Marc is typing'); assert(await hasPop(B)); ok('typing in chat → popup on partner’s Home screen');
+  assert(!(await hasPop(A)) && !(await A.evaluate(() => !!document.querySelector('.typing-line')))); ok('the typer does not see their own indicator');
+  await shot(B, '19-typing-popup-home');
+  await clickText(B, 'Games', '.tab'); await sleep(200); assert(await hasPop(B)); ok('popup stays while the partner is on the Games tab');
+  assert(await waitGone(B, '#typing-pop', 6000)); ok('popup disappears ~3s after the typer stops');
+  await A.keyboard.type('?'); await waitText(B, 'Marc is typing'); ok('typing again brings it back');
+  await clickText(A, 'Send'); await sleep(300);
+  assert(await waitGone(B, '#typing-pop', 2000)); ok('sending the message clears the popup');
+  await clickText(B, 'Home', '.tab'); await clickText(B, 'Chat'); await waitText(B, 'are you there?');
+  await A.keyboard.type('miss you'); await waitText(B, 'Marc is typing…');
+  assert(await B.evaluate(() => !!document.querySelector('#chat-list .typing-line')) && !(await hasPop(B))); ok('inside the chat: small “is typing…” line instead of the popup');
+  await shot(B, '19b-typing-line-chat');
+  await A.evaluate(() => document.querySelector('[aria-label="Back"]').click()); await sleep(300); // A leaves the chat
+  assert(await waitGone(B, '#chat-list .typing-line', 2000)); ok('leaving the chat clears the typing line');
+
   // ================= new games through the UI =================
   const R = () => app.rooms()[code];
   const tap = async (p, sel, i = 0) => { await p.evaluate((sel, i) => { const el = document.querySelectorAll(sel)[i]; if (!el) throw new Error('missing ' + sel + '[' + i + ']'); el.click(); }, sel, i); await sleep(160); };
   const openGame = async (p, name) => { await clickText(p, 'Games', '.tab'); await clickText(p, name, '.tile'); };
   const backToGames = async (p) => { await clickText(p, '←'); };
-  await clickText(A, '←'); await clickText(B, '←');
+  await clickText(B, '←'); // B leaves the chat; A already left
   const hb = await B.evaluate(() => window.__ourRoom.room.hearts.received);
   for (let k = 0; k < 10; k++) await A.evaluate(() => document.querySelector('.heart').click()); // tap tap tap: no cooldown
   await sleep(600);
