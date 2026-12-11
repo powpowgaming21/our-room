@@ -1639,6 +1639,7 @@
         h('div', { class: 'odds' }, ['common', 'rare', 'epic', 'legendary'].map((k) => h('span', { class: 'odd r-' + k }, RNAME[k], h('b', null, L.odds[k] + '%')))),
         h('p', { class: 'muted small' }, 'Every 10th card is Rare or better' + (c.pity > 0 ? ' (' + c.pity + ' to go)' : ' (next one!)') + '. Higher levels nudge Epic and Legendary up a little.'),
         h('p', { class: 'muted small' }, 'Earn packs: chat 💬, finish games 🎮, answer the daily question 🌅, send surprises, notes and care for your pet. Up to ' + c.earnedCap + ' packs a day, plus a free card every day and a bonus pack each level-up.')),
+      h('p', { class: 'art-credit' }, AN.CREDIT || ''),
       cardInfoSheet(r));
   }
   function cardInfoSheet(r) {

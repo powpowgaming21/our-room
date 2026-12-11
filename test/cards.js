@@ -34,9 +34,9 @@ class Phone {
 (async () => {
   console.log('Catalog');
   assert.strictEqual(AN.ANIMALS.length, 36);
-  const cnt = {}; AN.ANIMALS.forEach((a) => { cnt[a.r] = (cnt[a.r] || 0) + 1; assert(AN.draw(a.id).startsWith('<svg')); assert(AN.draw(a.id, { silhouette: true }).includes('sil')); });
+  const cnt = {}; AN.ANIMALS.forEach((a) => { cnt[a.r] = (cnt[a.r] || 0) + 1; assert(AN.draw(a.id).startsWith('<img') && AN.draw(a.id).includes('/animals/' + a.id + '.png')); assert(AN.draw(a.id, { silhouette: true }).includes('sil')); assert(require('fs').statSync(require('path').join(__dirname, '..', 'public', 'animals', a.id + '.png')).size > 1000); });
   assert.deepStrictEqual(cnt, { common: 14, rare: 11, epic: 7, legendary: 4 });
-  assert.strictEqual(new Set(AN.ANIMALS.map((a) => a.id)).size, 36); ok('36 animals, all draw as SVG (and as silhouettes), unique ids');
+  assert.strictEqual(new Set(AN.ANIMALS.map((a) => a.id)).size, 36); ok('36 animals, all have a Noto PNG (and draw as silhouettes), unique ids');
   { const o = K.odds(1); assert.strictEqual(o.common + o.rare + o.epic + o.legendary, 100); assert.strictEqual(o.legendary, 2);
     const o9 = K.odds(99); assert(Math.abs(o9.common + o9.rare + o9.epic + o9.legendary - 100) < 0.01); assert.strictEqual(o9.legendary, 4); assert.strictEqual(o9.epic, 14); ok('odds add to 100%, legendary 2% at level 1, capped at 4% / epic 14%'); }
   { const n = 20000; const c = { common: 0, rare: 0, epic: 0, legendary: 0 }; for (let i = 0; i < n; i++) c[K.rollRarity(1)]++;

@@ -1,7 +1,7 @@
 'use strict';
 // Renders every animal card on one sheet (a visual check, not shipped to phones).
-// node tools/animal-sheet.js --lib public/animals.js --css public/style.css --out sheet.png [--big id,id] [--cols 6] [--locked]
-const puppeteer = require('puppeteer-core'); const fs = require('fs'); const path = require('path');
+// node tools/animal-sheet.js --lib public/animals.js --css public/style.css --out sheet.png [--big id,id] [--onlybig] [--cols 6] [--locked]
+const puppeteer = require('puppeteer-core'); const fs = require('fs'); const path = require('path'); const http = require('http');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : (process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : true); };
 (async () => {
   const lib = require(path.resolve(arg('lib', 'public/animals.js')));
@@ -18,9 +18,16 @@ const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ?
   };
   const html = '<!doctype html><meta name=viewport content="width=device-width"><style>' + css + '\nbody{padding:14px;background:#1b1216}.asheet{display:grid;grid-template-columns:repeat(' + cols + ',1fr);gap:10px;width:' + (cols * 150) + 'px}.bigs{display:flex;gap:18px;padding:10px 0;flex-wrap:wrap}.acard *{animation:none!important}</style><body>' +
     (big.length ? '<div class="bigs">' + big.map((id) => card(lib.BY_ID[id], { big: true })).join('') + '</div>' : '') +
-    '<div class="asheet">' + list.map((a) => card(a, { locked: arg('locked', false) && a.r === 'legendary' })).join('') + '</div>';
+    (arg('onlybig', false) ? '' : '<div class="asheet">' + list.map((a) => card(a, { locked: arg('locked', false) && a.r === 'legendary' })).join('') + '</div>');
+  // the card art is image files (/animals/<id>.png), so serve public/ and the sheet from a tiny local server
+  const pub = path.dirname(path.resolve(arg('lib', 'public/animals.js')));
+  const srv = http.createServer((q, r) => {
+    if (q.url.startsWith('/__sheet')) { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return r.end(html); }
+    const f = path.join(pub, decodeURIComponent(q.url.split('?')[0])); if (!f.startsWith(pub) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+    r.writeHead(200, { 'Content-Type': f.endsWith('.png') ? 'image/png' : 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
+  }); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
   const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const p = await b.newPage(); await p.setViewport({ width: cols * 150 + 40, height: 800, deviceScaleFactor: +arg('scale', 1.5) });
-  await p.setContent(html); await new Promise((r) => setTimeout(r, 300));
-  await p.screenshot({ path: path.resolve(arg('out', 'sheet.png')), fullPage: true }); await b.close();
+  await p.goto('http://127.0.0.1:' + srv.address().port + '/__sheet', { waitUntil: 'networkidle0' }); await new Promise((r) => setTimeout(r, 300));
+  await p.screenshot({ path: path.resolve(arg('out', 'sheet.png')), fullPage: true }); await b.close(); srv.close();
 })();

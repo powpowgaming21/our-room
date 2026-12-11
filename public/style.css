@@ -672,7 +672,11 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .acard .art-win{position:relative;width:100%;border-radius:10px;overflow:hidden;background:radial-gradient(circle at 50% 42%,#fffaf3 0,#fde7d3 100%);box-shadow:inset 0 0 0 1px rgba(120,70,60,.22),inset 0 -10px 16px rgba(120,70,60,.08)}
 .acard .art-win::before{content:'';position:absolute;inset:0;background:radial-gradient(rgba(224,150,110,.3) 1.1px,transparent 1.5px) 0 0/9px 9px;opacity:.7}
 .acard .art{position:relative;width:100%;aspect-ratio:120/128;display:block}
-.acard .art svg{width:100%;height:100%;display:block}
+.acard .art .animal-img{position:absolute;inset:6% 7% 4%;width:86%;height:90%;object-fit:contain;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 0 .6px rgba(70,35,50,.75)) drop-shadow(0 2px 2.5px rgba(70,35,50,.28))}
+.acard.big .art .animal-img{filter:drop-shadow(0 0 1px rgba(70,35,50,.7)) drop-shadow(0 4px 5px rgba(70,35,50,.3))}
+.acard.r-legendary .art .animal-img{filter:drop-shadow(0 0 .8px rgba(90,40,100,.8)) drop-shadow(0 0 7px rgba(255,255,255,.55)) drop-shadow(0 3px 3px rgba(60,20,80,.3))}
+.acard.r-epic .art .animal-img{filter:drop-shadow(0 0 .8px rgba(70,30,110,.75)) drop-shadow(0 0 5px rgba(255,255,255,.4)) drop-shadow(0 2px 2.5px rgba(50,20,90,.3))}
+.art-credit{margin:2px 0 0;text-align:center;font-size:10.5px;color:var(--muted);opacity:.8}
 .acard .an{font-size:12.5px;line-height:1.15;font-weight:900;letter-spacing:.01em;margin-top:3px}
 .acard .stars{font-size:9px;letter-spacing:1px;color:var(--chip);line-height:1}
 .acard .stars i{font-style:normal;opacity:.28}
@@ -702,7 +706,7 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .acard.locked .acard-in::after{display:none}
 .acard.locked .art-win{background:#1f151a;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
 .acard.locked .art-win::before{opacity:.25}
-.acard.locked .art svg{color:rgba(255,255,255,.12)}
+.acard.locked .art .animal-img,.acard.locked.r-epic .art .animal-img,.acard.locked.r-legendary .art .animal-img{filter:brightness(0) invert(1);opacity:.13}
 .acard.locked .an{color:var(--muted)}
 .acard.locked .rar{background:rgba(255,255,255,.12);color:var(--muted)}
 .acard.locked .stars,.acard.locked .num{color:#6e5b63}
