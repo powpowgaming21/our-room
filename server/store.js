@@ -106,6 +106,13 @@ function fileStore(dir) {
       try { return { ...r, id: Number(id), data: fs.readFileSync(path.join(mediaDir, id + '.bin')) }; } catch { return null; }
     },
     async mediaInfo(id) { const r = readMedia().rows[id]; return r ? { ...r, id: Number(id) } : null; },
+    async deleteMedia(code, id) {
+      const idx = readMedia(); const r = idx.rows[id];
+      if (!r || r.code !== code) return false;
+      delete idx.rows[id]; writeJson(mediaIndex, idx);
+      try { fs.unlinkSync(path.join(mediaDir, id + '.bin')); } catch {}
+      return true;
+    },
     async resetMessageSeq() {},
     async deleteRoom(code) {
       const all = readRooms(); delete all[code]; writeJson(file, all);
@@ -243,6 +250,10 @@ function pgStore(url) {
     async mediaInfo(id) {
       const r = await pool.query('SELECT id, code, slot, mime, size, at FROM media WHERE id = $1', [id]);
       const row = r.rows[0]; return row ? { id: Number(row.id), code: row.code, slot: row.slot, mime: row.mime, size: row.size, at: Number(row.at) } : null;
+    },
+    async deleteMedia(code, id) {
+      const r = await pool.query('DELETE FROM media WHERE id = $1 AND code = $2', [id, code]);
+      return r.rowCount > 0;
     },
     async deleteRoom(code) {
       await pool.query('DELETE FROM media WHERE code = $1', [code]);

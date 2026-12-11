@@ -212,7 +212,12 @@
     if (s < 86400) { const x = Math.round(s / 3600); return x + (x === 1 ? ' hour ago' : ' hours ago'); }
     const d = Math.round(s / 86400); return d + (d === 1 ? ' day ago' : ' days ago');
   }
-  const avatar = (p, cls) => h('div', { class: 'av ' + (cls || ''), style: '--c:' + p.color }, p.emoji, p.online === undefined ? null : h('i', { class: 'dot' + (p.online ? ' on' : '') }));
+  // profile picture if they have one (loaded with the room's secret headers), otherwise their emoji
+  function picOf(p) { return p && p.pic ? mediaUrl(p.pic) : null; }
+  const avatar = (p, cls) => { const u = picOf(p); return h('div', { class: 'av ' + (cls || '') + (u ? ' haspic' : ''), style: '--c:' + p.color }, u ? h('img', { src: u, alt: p.name, draggable: 'false' }) : p.emoji, p.online === undefined ? null : h('i', { class: 'dot' + (p.online ? ' on' : '') })); };
+  // tiny round face for next to a name
+  const face = (p) => { const u = picOf(p); return u ? h('img', { class: 'face', src: u, alt: '' }) : h('span', { class: 'face e' }, p.emoji); };
+  const nameTag = (p) => [face(p), ' ', p.name];
   const back = (title, to) => h('div', { class: 'top' }, h('button', { class: 'iconbtn', 'aria-label': 'Back', onclick: () => go(to || (GAME_VIEWS.includes(view()) ? 'games' : 'home')) }, '←'), h('div', { class: 'title' }, title));
   function field(id, o) {
     const el = h(o.multiline ? 'textarea' : 'input', {
@@ -508,7 +513,7 @@
       body,
       d.history.length ? h('div', { class: 'stack' }, h('h2', { style: 'margin-top:10px' }, 'Past days'), d.history.map((x) => histItem(r, x))) : null);
   }
-  const ans = (who, text) => h('div', { class: 'ans pop', style: '--c:' + who.color }, h('div', { class: 'nm' }, who.emoji + ' ' + who.name), text);
+  const ans = (who, text) => h('div', { class: 'ans pop', style: '--c:' + who.color }, h('div', { class: 'nm' }, nameTag(who)), text);
   function histItem(r, x) {
     return h('div', { class: 'card hist' }, h('div', { class: 'd' }, prettyDate(x.date)), h('div', { class: 'hq' }, x.q),
       x.mine ? ans(r.me, x.mine) : h('div', { class: 'ans locked' }, 'You skipped this one'),
@@ -597,9 +602,9 @@
   function scoreboard(r, sc) {
     const me = r.slot, them = me === 'a' ? 'b' : 'a';
     return h('div', { class: 'score' },
-      h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, sc[me]), h('span', null, r.me.emoji + ' ' + r.me.name)),
+      h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, sc[me]), h('span', null, nameTag(r.me))),
       h('div', { class: 's' }, h('b', null, sc.d), h('span', null, 'Draws')),
-      h('div', { class: 's', style: '--c:' + r.partner.color }, h('b', null, sc[them]), h('span', null, r.partner.emoji + ' ' + r.partner.name)));
+      h('div', { class: 's', style: '--c:' + r.partner.color }, h('b', null, sc[them]), h('span', null, nameTag(r.partner))));
   }
   function turnLine(r, g) {
     if (g.winner === 'draw') return h('div', { class: 'banner warm pop' }, 'A draw. Good game! 🤝');
@@ -680,7 +685,7 @@
   }
   function stats(r) {
     const st = r.stats; const me = r.slot, them = me === 'a' ? 'b' : 'a'; const p = r.partner;
-    const head = h('div', { class: 'strow head' }, h('span', null, ''), h('span', { style: '--c:' + r.me.color }, r.me.emoji + ' ' + r.me.name), h('span', { style: '--c:' + p.color }, p.emoji + ' ' + p.name));
+    const head = h('div', { class: 'strow head' }, h('span', null, ''), h('span', { style: '--c:' + r.me.color }, nameTag(r.me)), h('span', { style: '--c:' + p.color }, nameTag(p)));
     const line = (label, x, y) => h('div', { class: 'strow' }, h('span', null, label), h('b', null, String(x)), h('b', null, String(y)));
     const days = st.since ? Math.max(0, Math.floor((Date.now() + S.skew - st.since) / 86400000)) : null;
     const played = st.games.filter((g) => g.played);
@@ -711,9 +716,9 @@
   function simpleScore(r, sc, drawLabel) {
     const me = r.slot, them = me === 'a' ? 'b' : 'a';
     return h('div', { class: 'score' },
-      h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, sc[me]), h('span', null, r.me.emoji + ' ' + r.me.name)),
+      h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, sc[me]), h('span', null, nameTag(r.me))),
       sc.d != null ? h('div', { class: 's' }, h('b', null, sc.d), h('span', null, drawLabel || 'Draws')) : null,
-      h('div', { class: 's', style: '--c:' + r.partner.color }, h('b', null, sc[them]), h('span', null, r.partner.emoji + ' ' + r.partner.name)));
+      h('div', { class: 's', style: '--c:' + r.partner.color }, h('b', null, sc[them]), h('span', null, nameTag(r.partner))));
   }
 
   // ----- wordle duel -----
@@ -1000,7 +1005,7 @@
     const opt = (whoKey, person, slotOf) => {
       const picked = [g.mine === slotOf ? r.me : null, g.revealed && g.partnerPick === slotOf ? p : null].filter(Boolean);
       return h('button', { class: 'opt mlopt' + (g.mine === slotOf ? ' mine' : '') + (g.revealed && g.agreed && g.mine === slotOf ? ' win' : ''), disabled: !!g.mine, onclick: () => act({ t: 'ml.pick', who: whoKey }) },
-        h('span', { class: 'big' }, person.emoji), h('span', { class: 'grow' }, whoKey === 'me' ? 'Me' : person.name, g.revealed ? h('div', { class: 'who' }, picked.map((x) => avatar(x, 'sm'))) : null));
+        h('span', { class: 'big' }, avatar(person, 'sm')), h('span', { class: 'grow' }, whoKey === 'me' ? 'Me' : person.name, g.revealed ? h('div', { class: 'who' }, picked.map((x) => avatar(x, 'sm'))) : null));
     };
     let status;
     if (g.revealed) status = g.agreed ? h('div', { class: 'banner good pop' }, 'You agree! 💞') : h('div', { class: 'banner warm pop' }, 'You disagree. Make your case! 😄');
@@ -1059,8 +1064,8 @@
       .catch(() => { MEDIA.set(id, { err: true }); setTimeout(() => MEDIA.delete(id), 15000); render(); });
     return null;
   }
-  async function upload(blob, type) {
-    const r = await fetch('/api/media', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': type }, body: blob });
+  async function upload(blob, type, purpose) {
+    const r = await fetch('/api/media', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': type, ...(purpose ? { 'X-Purpose': purpose } : {}) }, body: blob });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Upload failed');
     return j.id;
@@ -1204,7 +1209,7 @@
     const tap = (e) => { if (m.pending || e.target.closest('img,button,a,.voice')) return; S.menu = S.menu === m.id ? null : m.id; render(); };
     return h('div', { class: 'msg' + (mine ? ' me' : ' them') + (rx.length ? ' has-rx' : ''), 'data-mid': m.id ? String(m.id) : null },
       h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : '') + (m.pending ? ' pending' : '') + (open ? ' picked' : '') + (S.flash === m.id ? ' flash' : ''), style: '--c:' + who.color, onclick: tap },
-        h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at), mine ? tick(r, m) : null),
+        h('div', { class: 'meta' }, nameTag(who), ' · ' + fmtChatTime(m.at), mine ? tick(r, m) : null),
         m.re ? quote(r, m.re) : null,
         msgBody(m)),
       rx.length ? h('button', { class: 'rx', 'aria-label': 'Reactions', onclick: () => { S.menu = m.id; render(); } }, rx.length === 2 && rx[0][1] === rx[1][1] ? rx[0][1] + ' 2' : rx.map(([, e]) => e).join(' ')) : null,
@@ -1307,7 +1312,7 @@
     else if (!res.length) body = h('p', { class: 'muted center' }, s2.kind === 'image' ? 'No photos yet 📷' : s2.kind === 'voice' ? 'No voice notes yet 🎤' : 'Nothing found for “' + s2.q.trim() + '”');
     else if (s2.kind === 'image') body = h('div', { class: 'photo-grid' }, res.map((m) => { const u = mediaUrl(m.mediaId); return u ? h('img', { src: u, alt: 'photo from ' + fmtChatTime(m.at), onclick: () => { S.viewer = u; render(); } }) : h('div', { class: 'ph' }, '…'); }));
     else body = h('div', { class: 'stack', style: 'gap:8px' }, res.map((m) => h('div', { class: 'found', style: '--c:' + who(m).color, onclick: (e) => { if (!e.target.closest('button')) jumpTo(m.id); } },
-      h('div', { class: 'meta' }, who(m).emoji + ' ' + who(m).name + ' · ' + fmtChatTime(m.at)),
+      h('div', { class: 'meta' }, nameTag(who(m)), ' · ' + fmtChatTime(m.at)),
       s2.kind === 'voice' ? msgBody(m) : h('div', null, hilite(m.text, s2.q.trim())))));
     return h('div', { class: 'chat-list search' },
       s2.kind ? null : field('s-q', { placeholder: 'Search messages…', max: 60, enter: 'search', oninput: (v) => { s2.q = v; runSearch(); } }),
@@ -1325,7 +1330,7 @@
     if (!S.mini) return h('button', { class: 'mini-fab', 'aria-label': 'Open chat', onclick: openMini }, '💬', unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : null);
     const msgs = S.chat.messages.slice(-60);
     return h('div', { class: 'mini-chat', role: 'dialog', 'aria-label': 'Chat' },
-      h('div', { class: 'mini-head' }, h('span', null, r.partner.emoji), h('b', { class: 'grow' }, 'Chat with ' + r.partner.name),
+      h('div', { class: 'mini-head' }, h('span', { class: 'mh-av' }, avatar(r.partner, 'xs')), h('b', { class: 'grow' }, 'Chat with ' + r.partner.name),
         h('button', { class: 'iconbtn sm', 'aria-label': 'Open full chat', onclick: () => { S.mini = false; go('chat'); } }, '⤢'),
         h('button', { class: 'iconbtn sm', 'aria-label': 'Close chat', onclick: closeMini }, '✕')),
       h('div', { class: 'mini-list', id: 'mini-list' },
@@ -1415,7 +1420,7 @@
     const env = (x) => {
       if (x.locked) return h('div', { class: 'note sealed ' + x.color }, h('div', { class: 'ne' }, '🔒'), h('div', null, h('b', null, 'A note from ' + p.name), h('div', { class: 'small muted' }, 'Opens ' + fmtWhen(x.openAt))));
       if (!x.opened) return h('button', { class: 'note sealed ' + x.color + ' wiggle', onclick: () => act({ t: 'note.open', id: x.id }) }, h('div', { class: 'ne' }, '💌'), h('div', null, h('b', null, 'New note from ' + p.name), h('div', { class: 'small muted' }, 'Tap to open')));
-      return h('div', { class: 'note paper ' + x.color }, h('div', { class: 'ntext' }, x.text), h('div', { class: 'small nmeta' }, '— ' + p.emoji + ' ' + p.name + ' · ' + fmtWhen(x.at)));
+      return h('div', { class: 'note paper ' + x.color }, h('div', { class: 'ntext' }, x.text), h('div', { class: 'small nmeta' }, '— ', nameTag(p), ' · ' + fmtWhen(x.at)));
     };
     const sentItem = (x) => h('div', { class: 'note paper ' + x.color + ' sent' }, h('div', { class: 'ntext' }, x.text),
       h('div', { class: 'row small nmeta' }, h('span', { class: 'grow' }, x.opened ? '✅ Opened ' + fmtWhen(x.opened) : x.openAt && x.openAt > Date.now() + S.skew ? '🔒 Opens ' + fmtWhen(x.openAt) : '📬 Not opened yet'),
@@ -1484,6 +1489,84 @@
       h('div', { class: 'themes' }, THEMES.map(([k, e, l]) => h('button', { class: 'theme-chip t-' + k + (r.theme === k ? ' sel' : ''), onclick: () => { applyTheme(k); S.room.theme = k; act({ t: 'theme', theme: k }); } }, h('span', null, e), l))));
   }
 
+  // ----- profile picture: pick a photo, drag/zoom it inside a circle, shrink it on the phone, save -----
+  const CROP_V = 280, PIC_OUT = 384;
+  let CROP = null;
+  function cropClamp() { const c = CROP; c.ox = Math.min(0, Math.max(CROP_V - c.im.naturalWidth * c.scale, c.ox)); c.oy = Math.min(0, Math.max(CROP_V - c.im.naturalHeight * c.scale, c.oy)); }
+  function cropDraw() {
+    const cv = $('crop-cv'); if (!cv || !CROP) return; const c = CROP;
+    const g = cv.getContext('2d'); g.clearRect(0, 0, CROP_V, CROP_V);
+    g.drawImage(c.im, c.ox, c.oy, c.im.naturalWidth * c.scale, c.im.naturalHeight * c.scale);
+  }
+  function cropZoom(z, fx, fy) { // z = 1..4 times the smallest fit; zoom around (fx, fy)
+    const c = CROP; const ns = c.min * Math.max(1, Math.min(4, z));
+    const ix = (fx - c.ox) / c.scale, iy = (fy - c.oy) / c.scale;
+    c.scale = ns; c.ox = fx - ix * ns; c.oy = fy - iy * ns; cropClamp(); cropDraw();
+    const sl = $('crop-zoom'); if (sl) sl.value = String(ns / c.min);
+  }
+  function initCrop() {
+    const cv = $('crop-cv'); if (!cv || cv._bound || !CROP) return; cv._bound = true; cropDraw();
+    const ptrs = new Map(); let last = null;
+    const dist = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = ptrs.size === 2 ? { d: dist() } : null; });
+    cv.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId) || !CROP) return;
+      const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 2) { const d = dist(); if (last && last.d) cropZoom((CROP.scale / CROP.min) * (d / last.d), CROP_V / 2, CROP_V / 2); last = { d }; }
+      else { CROP.ox += e.clientX - prev.x; CROP.oy += e.clientY - prev.y; cropClamp(); cropDraw(); }
+    });
+    const up = (e) => { ptrs.delete(e.pointerId); last = null; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); if (CROP) cropZoom((CROP.scale / CROP.min) * (e.deltaY < 0 ? 1.08 : 1 / 1.08), CROP_V / 2, CROP_V / 2); }, { passive: false });
+  }
+  function startPicPick() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      try {
+        const im = await loadImage(f);
+        const min = Math.max(CROP_V / im.naturalWidth, CROP_V / im.naturalHeight);
+        CROP = { im, min, scale: min, ox: (CROP_V - im.naturalWidth * min) / 2, oy: (CROP_V - im.naturalHeight * min) / 2, saving: false };
+        S.sheet = 'crop'; render(); setTimeout(initCrop, 0); setTimeout(initCrop, 120);
+      } catch { toast('Couldn’t read that photo. Try a JPG or PNG'); }
+    };
+    inp.click();
+  }
+  async function savePic() {
+    const c = CROP; if (!c || c.saving) return; c.saving = true; render();
+    try {
+      const out = document.createElement('canvas'); out.width = out.height = PIC_OUT;
+      const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(c.im, -c.ox / c.scale, -c.oy / c.scale, CROP_V / c.scale, CROP_V / c.scale, 0, 0, PIC_OUT, PIC_OUT);
+      let q = 0.88, blob = null;
+      for (let i = 0; i < 5; i++) { blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', q)); if (blob && blob.size <= 200 * 1024) break; q -= 0.1; }
+      const id = await upload(blob, 'image/jpeg', 'avatar');
+      act({ t: 'profile.pic', mediaId: id });
+      CROP = null; S.sheet = 'settings'; render(); toast('Profile picture saved ✨');
+    } catch (e) { c.saving = false; toast(e.message || 'Couldn’t save that picture'); render(); }
+  }
+  function cropSheet() {
+    const back = () => { CROP = null; S.sheet = 'settings'; render(); };
+    const c = CROP; if (!c) return null;
+    return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg') && !c.saving) back(); } },
+      h('div', { class: 'sheet stack center' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'text-align:left' }, 'Your picture'), h('button', { class: 'iconbtn', onclick: back, 'aria-label': 'Close', disabled: c.saving }, '✕')),
+        h('p', { class: 'muted small' }, 'Drag to move, pinch or slide to zoom.'),
+        h('div', { class: 'crop-wrap' }, h('canvas', { id: 'crop-cv', width: CROP_V, height: CROP_V }), h('div', { class: 'crop-ring' })),
+        h('input', { id: 'crop-zoom', type: 'range', min: '1', max: '4', step: '0.01', value: String(c.scale / c.min), class: 'crop-slider', 'aria-label': 'Zoom', oninput: (e) => cropZoom(Number(e.target.value), CROP_V / 2, CROP_V / 2) }),
+        h('button', { class: 'btn primary', disabled: c.saving, onclick: savePic }, c.saving ? 'Saving…' : 'Save picture'),
+        h('button', { class: 'btn ghost', disabled: c.saving, onclick: startPicPick }, 'Choose a different photo')));
+  }
+  function picSettings(me) {
+    return h('div', { class: 'card stack center picset' },
+      h('div', { class: 'av big haspic-wrap', style: '--c:' + me.color }, (() => { const u = picOf(me); return u ? h('img', { src: u, alt: 'Your picture' }) : me.emoji; })()),
+      h('b', null, 'Profile picture'),
+      h('div', { class: 'row', style: 'justify-content:center;gap:10px' },
+        h('button', { class: 'btn soft small', onclick: startPicPick }, me.pic ? 'Change photo' : 'Add a photo'),
+        me.pic ? h('button', { class: 'btn ghost small', onclick: () => { act({ t: 'profile.pic' }); toast('Back to your emoji'); } }, 'Remove') : null),
+      h('p', { class: 'muted small' }, me.pic ? 'Your person sees this instead of your emoji.' : 'Pick one from your phone. Otherwise your emoji shows.'));
+  }
+
   // ----- settings sheet -----
   function settings(r) {
     const me = r.me; const dm = { name: me.name, emoji: me.emoji, color: me.color };
@@ -1494,6 +1577,7 @@
     return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
       h('div', { class: 'sheet stack' },
         h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Settings'), h('button', { class: 'iconbtn', onclick: close, 'aria-label': 'Close' }, '✕')),
+        picSettings(me),
         h('div', null, h('label', { class: 'lbl' }, 'Your name'), field('s-name', { max: 20, oninput: (v) => { d.name = v; } })),
         h('div', { class: 'picker' }, EMOJIS.map((e) => h('button', { class: e === d.emoji ? 'sel' : '', onclick: () => { d.emoji = e; render(); } }, e))),
         h('div', { class: 'colors' }, COLORS.map((c) => h('button', { class: c === d.color ? 'sel' : '', style: '--c:' + c, 'aria-label': 'colour ' + c, onclick: () => { d.color = c; render(); } }))),
@@ -1546,7 +1630,7 @@
     if (!show) { if (pop) pop.remove(); return; }
     const p = S.room.partner;
     const fresh = h('button', { id: 'typing-pop', class: 'typing-pop', style: '--c:' + p.color, onclick: () => go('chat') },
-      h('span', { class: 'te2' }, p.emoji), h('span', { class: 'grow' }, h('b', null, p.name + ' is typing'), h('span', { class: 'tdots' }, h('i'), h('i'), h('i'))),
+      h('span', { class: 'te2' }, avatar(p, 'sm')), h('span', { class: 'grow' }, h('b', null, p.name + ' is typing'), h('span', { class: 'tdots' }, h('i'), h('i'), h('i'))),
       h('span', { class: 'muted small' }, 'Tap to open chat'));
     if (pop) morph(pop, fresh); else document.body.appendChild(fresh);
   }
@@ -1560,7 +1644,7 @@
     const mini = $('mini-list');
     const miniWas = mini ? mini.scrollHeight - mini.scrollTop - mini.clientHeight < 80 : true;
     const wrap = h('div', null, connBanner(), S.update ? h('button', { class: 'update-pill', onclick: () => location.reload() }, '✨ New version ready. Tap to refresh') : null, screen(),
-      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, viewer());
+      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
     renderTypingPop(); renderSurprise();

@@ -43,6 +43,21 @@ label.lbl{font-size:14px;color:var(--muted);font-weight:600;margin-bottom:6px;di
 /* avatar */
 .av{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:28px;background:var(--card2);border:3px solid var(--c,var(--accent));position:relative;flex:none}
 .av.sm{width:38px;height:38px;font-size:20px;border-width:2.5px}
+.av.haspic{overflow:visible}
+.av>img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.av.xs{width:30px;height:30px;font-size:16px;border-width:2px}
+.av.big{width:96px;height:96px;font-size:50px;border-width:4px;margin:0 auto}
+.av.big img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.face{display:inline-block;width:1.25em;height:1.25em;border-radius:50%;object-fit:cover;vertical-align:-.3em}
+.face.e{width:auto;height:auto;border-radius:0;vertical-align:baseline}
+.crop-wrap{position:relative;width:280px;height:280px;margin:4px auto;border-radius:18px;overflow:hidden;background:#000}
+.crop-wrap canvas{width:280px;height:280px;display:block;touch-action:none;cursor:grab}
+.crop-ring{position:absolute;inset:0;pointer-events:none;border-radius:50%;box-shadow:0 0 0 400px rgba(10,5,8,.62),inset 0 0 0 3px var(--accent2,#ffc27a)}
+.crop-slider{width:260px;accent-color:var(--accent,#ff8a9b)}
+.picset{padding:14px}
+.mini-head .av{flex:none}
+.typing-pop .te2 .av{width:36px;height:36px;font-size:20px}
+.opt .big .av{margin:0}
 .av .dot{position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;background:#6b5a5d;border:2.5px solid var(--bg2)}
 .av .dot.on{background:var(--good);box-shadow:0 0 8px var(--good)}
 .pair{display:flex;align-items:center;gap:12px}

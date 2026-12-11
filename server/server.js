@@ -11,6 +11,7 @@ const { createStore, MEDIA_MAX_BYTES } = require('./store');
 const { createPush } = require('./push');
 const zlib = require('zlib');
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+const AVATAR_MAX_BYTES = 300 * 1024;
 const MEDIA_TYPES = { image: ['image/jpeg', 'image/png', 'image/webp'], voice: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/aac', 'audio/mpeg'] };
 
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -96,7 +97,7 @@ function createApp(opts = {}) {
     const me = room.members[slot];
     push.notify(room, p, { title: me.emoji + ' ' + me.name, ...payload }, () => markDirty(room.code)).catch(() => {});
   }
-  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, online, lastSeen: m.lastSeen });
+  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, online, lastSeen: m.lastSeen });
 
   function viewFor(room, slot) {
     const p = G.other(slot);
@@ -210,6 +211,17 @@ function createApp(opts = {}) {
 
     switch (msg.t.split('.')[0]) {
       case 'profile': {
+        if (msg.t === 'profile.pic') { // set (mediaId) or remove (no mediaId) the profile picture; bytes were uploaded over HTTP
+          const me = room.members[slot]; const old = me.pic || null;
+          if (msg.mediaId == null) { me.pic = null; }
+          else {
+            const info = await store.mediaInfo(msg.mediaId | 0);
+            if (!info || info.code !== room.code || info.slot !== slot || !MEDIA_TYPES.image.includes(info.mime) || info.size > AVATAR_MAX_BYTES || (me.picPending || 0) !== info.id) { e = 'That picture did not upload. Try again'; break; }
+            me.pic = info.id; me.picPending = null;
+          }
+          if (old && old !== me.pic) await store.deleteMedia(room.code, old).catch(() => {});
+          break;
+        }
         const o = room.members[G.other(slot)];
         Object.assign(room.members[slot], cleanProfile(msg, o && o.emoji, o && o.color, room.members[slot]));
         break;
@@ -284,7 +296,8 @@ function createApp(opts = {}) {
           let media = null;
           if (msg.mediaId != null) {
             const info = await store.mediaInfo(msg.mediaId | 0);
-            if (!info || info.code !== room.code || info.slot !== slot) { e = 'That file did not upload. Try again'; break; }
+            const me0 = room.members[slot];
+            if (!info || info.code !== room.code || info.slot !== slot || info.id === me0.pic || info.id === me0.picPending) { e = 'That file did not upload. Try again'; break; }
             const kind = info.mime.startsWith('image/') ? 'image' : 'voice';
             media = { kind, mediaId: info.id };
             if (kind === 'voice') media.dur = Math.max(0, Math.min(60, Number(msg.dur) || 0));
@@ -383,10 +396,11 @@ function createApp(opts = {}) {
     if (req.method === 'POST' && url.pathname === '/api/media') {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
       if (limited('media:' + who.room.code + who.slot, 30, 600e3) || limited('mediaip:' + ip, 60, 600e3)) return json(res, 429, { error: 'Lots of uploads. Wait a few minutes' });
-      if (!who.room.members.b) return json(res, 400, { error: 'Your person has not joined yet' });
+      const avatar = String(req.headers['x-purpose'] || '') === 'avatar';
+      if (!avatar && !who.room.members.b) return json(res, 400, { error: 'Your person has not joined yet' });
       const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      if (![...MEDIA_TYPES.image, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: 'Only photos and voice notes' });
-      const limit = mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
+      if (avatar ? !MEDIA_TYPES.image.includes(mime) : ![...MEDIA_TYPES.image, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: avatar ? 'Only photos' : 'Only photos and voice notes' });
+      const limit = avatar ? AVATAR_MAX_BYTES : mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
       if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return json(res, 413, { error: 'That file is too big' }); }
       const chunks = []; let size = 0; let tooBig = false;
       await new Promise((resolve, reject) => {
@@ -396,6 +410,11 @@ function createApp(opts = {}) {
       if (tooBig) return json(res, 413, { error: 'That file is too big' });
       if (!size) return json(res, 400, { error: 'Empty file' });
       const id = await store.saveMedia(who.room.code, who.slot, mime, Buffer.concat(chunks), now());
+      if (avatar) { // remember it as "not yet chosen"; an earlier unused upload is thrown away
+        const me = who.room.members[who.slot];
+        if (me.picPending && me.picPending !== me.pic) await store.deleteMedia(who.room.code, me.picPending).catch(() => {});
+        me.picPending = id; markDirty(who.room.code);
+      }
       return json(res, 200, { id });
     }
     const m = url.pathname.match(/^\/api\/media\/(\d+)$/);

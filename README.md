@@ -17,6 +17,7 @@ panel over any game, the pet and Watch & listen so you can talk while you play.
 **Chat extras:** tap a message to react (❤️ 😂 😮 😢 👍 🔥), reply (quotes it), copy or unsend it (photos and voice notes are
 deleted from the database too). ✓ sent, ✓✓ delivered, blue ✓✓ seen. 🔍 searches old messages, and lists all photos or voice notes.
 Messages typed while offline wait in an outbox and send when you're back. The chat header shows "Online now" / "Last seen".
+**Profile pictures:** in Settings, pick a photo, drag/zoom it inside a circle, and save. It's shrunk on the phone to 384×384 (~15–60 KB), stored in the database (media table, not on disk) and only room members can fetch it. Shows in the home header, chat, stats, scoreboards and message names; remove it to go back to your emoji. Not shown in push notifications (they'd need a public image URL).
 **Home:** a daily-streak card (days in a row you both answered, plus your best), an "Add to home screen" card and a
 notifications card. **Notifications** (web push) for chat, hearts, surprises, love notes and reactions while the app is closed
 or in the background. Needs `VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (and optionally `VAPID_SUBJECT`) set on the server;
@@ -29,6 +30,7 @@ npm install
 npm start          # http://localhost:3000   (data is saved in ./data/rooms.json)
 npm test           # rules + hidden-answer checks + QoL checks (test/qol.js) with two pretend phones
 node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves screenshots
+node test/browser-pfp.js   # profile pictures: upload, partner sees it, change, remove (screenshots)
 node test/browser-qol.js   # same for reactions, replies, search, offline outbox, streak, install + notifications cards
 ```
 

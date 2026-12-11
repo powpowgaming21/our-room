@@ -1,6 +1,6 @@
 // Service worker: opens the app instantly from cache (then refreshes it in the background),
 // shows push notifications, and never caches anything private (live connection, photos, voice notes).
-const CACHE = 'our-room-v6';
+const CACHE = 'our-room-v7';
 const SHELL = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
