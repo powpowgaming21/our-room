@@ -11,7 +11,7 @@ const CHAT_PAGE = 200;
 // (Postgres) so they survive restarts on hosts with a wiped disk.
 function mapMsg(row) {
   const m = { id: Number(row.id), slot: row.slot, text: row.text != null ? row.text : (row.body || ''), at: Number(row.at) };
-  if (row.kind) { m.kind = row.kind; m.mediaId = Number(row.media_id != null ? row.media_id : row.mediaId); if (row.dur != null) m.dur = Number(row.dur); }
+  if (row.kind) { m.kind = row.kind; const mid = row.media_id != null ? row.media_id : row.mediaId; if (mid != null) m.mediaId = Number(mid); if (row.dur != null) m.dur = Number(row.dur); }
   // extra: { re: quoted reply snapshot, rx: { a: emoji, b: emoji }, del: unsent-at }
   const x = row.extra || null;
   if (x) {
@@ -52,7 +52,7 @@ function fileStore(dir) {
       const id = msg.id != null ? Number(msg.id) : data.nextId;
       if (id >= data.nextId) data.nextId = id + 1;
       const row = { id, code, slot: msg.slot, text: msg.text, at: msg.at };
-      if (msg.kind) { row.kind = msg.kind; row.media_id = msg.mediaId; if (msg.dur != null) row.dur = msg.dur; }
+      if (msg.kind) { row.kind = msg.kind; if (msg.mediaId != null) row.media_id = msg.mediaId; if (msg.dur != null) row.dur = msg.dur; }
       const ex = cleanExtra(msg.extra || { re: msg.re, rx: msg.rx, del: msg.del }); if (ex) row.extra = ex;
       const i = data.rows.findIndex((r) => r.id === id);
       if (i >= 0) data.rows[i] = row; else data.rows.push(row);
@@ -91,7 +91,7 @@ function fileStore(dir) {
     },
     async search(code, { q, kind } = {}) {
       let rows = readChat().rows.filter((r) => r.code === code && !(r.extra && r.extra.del));
-      if (kind) rows = rows.filter((r) => r.kind === kind);
+      if (kind) rows = rows.filter((r) => r.kind === kind || (kind === 'image' && r.kind === 'gif'));
       else { const n = String(q || '').toLowerCase(); rows = rows.filter((r) => !r.kind && n && String(r.text).toLowerCase().includes(n)); }
       return rows.sort((a, b) => b.id - a.id).slice(0, SEARCH_MAX).map(mapMsg);
     },
@@ -177,7 +177,7 @@ function pgStore(url) {
         [code, JSON.stringify(data)]);
     },
     async appendMessage(code, msg) {
-      const kind = msg.kind || null, mediaId = msg.kind ? msg.mediaId : null, dur = msg.kind && msg.dur != null ? msg.dur : null;
+      const kind = msg.kind || null, mediaId = msg.kind && msg.mediaId != null ? msg.mediaId : null, dur = msg.kind && msg.dur != null ? msg.dur : null;
       const extra = cleanExtra(msg.extra || { re: msg.re, rx: msg.rx, del: msg.del });
       const ej = extra ? JSON.stringify(extra) : null;
       if (msg.id != null) {
@@ -216,7 +216,7 @@ function pgStore(url) {
     },
     async search(code, { q, kind } = {}) {
       const r = kind
-        ? await pool.query(`SELECT id, slot, body, at, kind, media_id, dur, extra FROM messages WHERE code = $1 AND kind = $2 ORDER BY id DESC LIMIT $3`, [code, kind, SEARCH_MAX])
+        ? await pool.query(`SELECT id, slot, body, at, kind, media_id, dur, extra FROM messages WHERE code = $1 AND (kind = $2 OR ($2 = 'image' AND kind = 'gif')) ORDER BY id DESC LIMIT $3`, [code, kind, SEARCH_MAX])
         : await pool.query(`SELECT id, slot, body, at, kind, media_id, dur, extra FROM messages WHERE code = $1 AND kind IS NULL AND body ILIKE $2 ESCAPE '\\'
             AND (extra IS NULL OR NOT (extra ? 'del')) ORDER BY id DESC LIMIT $3`, [code, '%' + String(q).replace(/[\\%_]/g, (c) => '\\' + c) + '%', SEARCH_MAX]);
       return r.rows.map(mapMsg);

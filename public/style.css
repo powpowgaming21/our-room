@@ -504,3 +504,76 @@ a.btn{text-decoration:none;color:inherit}
 .conn.wake{background:#3a2b4d;display:flex;align-items:center;justify-content:center;gap:8px}
 .spin.sm{width:14px;height:14px;border-width:2px;margin:0;display:inline-block;flex:none}
 .update-pill{position:fixed;top:calc(10px + var(--safe-t));left:50%;transform:translateX(-50%);z-index:60;padding:10px 18px;border-radius:99px;background:var(--accent2);color:#2a0f14;font-weight:800;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+/* ---------- stickers, GIFs, pinned messages ---------- */
+.chat-compose .iconbtn.att.on{background:rgba(255,255,255,.16);border-color:var(--accent)}
+.picker-panel{margin-top:8px;padding:10px;border-radius:18px;background:var(--bg2);border:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.35);max-height:min(46vh,340px);display:flex;flex-direction:column;gap:8px}
+.mini-chat .picker-panel{max-height:min(30vh,220px)}
+.pk-tabs{display:flex;gap:6px;align-items:center}
+.pk-tab{padding:8px 14px;border-radius:99px;font-weight:800;font-size:14px;background:rgba(255,255,255,.06);border:1.5px solid transparent}
+.pk-tab.sel{border-color:var(--accent);background:rgba(255,255,255,.12)}
+.iconbtn.sm{width:36px;height:36px;font-size:16px;border-radius:12px}
+.sticker-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;overflow-y:auto;padding:2px}
+.stk{aspect-ratio:1;border-radius:14px;display:grid;place-items:center;padding:4px;transition:transform .1s}
+.stk:active{transform:scale(.9);background:rgba(255,255,255,.08)}
+.stk img{width:100%;height:100%}
+.gif-pane{padding:10px 6px;gap:8px;overflow-y:auto}
+.gif-pane p{margin:0}
+.gif-ico{font-size:40px}
+.bubble.stk-b{background:transparent!important;border-color:transparent!important;padding:2px 0}
+.bubble.stk-b .meta{padding:0 4px}
+.sticker-img{display:block;width:132px;height:132px;cursor:pointer}
+.mini-list .sticker-img{width:96px;height:96px}
+.gif-wrap{position:relative;display:inline-block}
+.gif-tag{position:absolute;left:8px;bottom:8px;font-size:11px;font-weight:900;letter-spacing:.06em;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.55);color:#fff;pointer-events:none}
+.chat-img.gif{object-fit:contain;height:auto}
+.pinned-mark{font-size:12px}
+.pinned-bar{margin:0 0 8px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid var(--line);overflow:hidden}
+.pinned-bar.open{max-height:46vh;display:flex;flex-direction:column}
+.pin-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+.pin-list{overflow-y:auto}
+.pin-row{display:flex;align-items:center;gap:4px;border-left:3px solid var(--c,var(--accent))}
+.pin-list .pin-row{border-bottom:1px solid var(--line)}
+.pin-go{display:flex;align-items:center;gap:8px;text-align:left;padding:8px 10px;min-width:0;min-height:52px}
+.pin-ic{font-size:16px;flex:none}
+.pin-txt{display:flex;flex-direction:column;min-width:0}
+.pin-txt b{font-size:12px;color:var(--c,var(--accent))}
+.pin-txt span{font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pin-thumb{width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none;background:rgba(255,255,255,.08)}
+.pin-stk{width:38px;height:38px;flex:none}
+.pin-more,.pin-x{flex:none;padding:8px 12px;font-weight:800;font-size:14px;color:var(--muted);min-height:44px}
+/* ---------- emoji riddles, uno, two truths ---------- */
+.er-card{text-align:center}
+.er-emoji{font-size:54px;letter-spacing:6px;margin:10px 0 4px;line-height:1.2}
+.er-hint{font-family:ui-monospace,monospace;font-size:20px;letter-spacing:3px;color:var(--accent2);margin-top:6px}
+.er-guesses{display:flex;flex-wrap:wrap;gap:6px}
+.er-g{padding:5px 10px;border-radius:99px;font-size:14px;font-weight:700;background:rgba(255,255,255,.07)}
+.er-g.ok{background:rgba(143,214,148,.2)} .er-g.no{background:rgba(255,125,125,.14)}
+.uno-opp{display:flex;align-items:center;gap:10px}
+.uno-backs{display:flex;flex:1;min-width:0}
+.uno-back{width:22px;height:34px;border-radius:5px;background:linear-gradient(135deg,#2b1b24,#4a2533);border:2px solid #fff;margin-right:-10px;box-shadow:0 2px 4px rgba(0,0,0,.4)}
+.uno-table{display:flex;align-items:center;justify-content:center;gap:16px;padding:14px;border-radius:22px;background:radial-gradient(circle at 50% 40%,rgba(255,255,255,.08),rgba(0,0,0,.15));border:1px solid var(--line)}
+.uno-deck{width:72px;height:108px;border-radius:12px;background:linear-gradient(135deg,#2b1b24,#7a2a3c);border:3px solid #fff;color:#ffd36b;font-weight:900;font-style:italic;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-shadow:3px 3px 0 #1b0f15,6px 6px 0 rgba(255,255,255,.15)}
+.uno-deck small{font-style:normal;color:#fff;font-size:11px;font-weight:700}
+.uno-deck:disabled{opacity:.55}
+.uno-color{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:800;color:var(--muted)}
+.uno-color i{width:26px;height:26px;border-radius:50%;background:var(--uc);border:3px solid #fff}
+.uno-card{width:56px;height:84px;flex:none;border-radius:10px;background:var(--uc,#222);border:3px solid #fff;display:grid;place-items:center;box-shadow:0 3px 8px rgba(0,0,0,.35);transition:transform .12s}
+.uno-card.wild{background:conic-gradient(#e8454f 0 25%,#f2c230 0 50%,#3fae5a 0 75%,#3b7de0 0)}
+.uno-card .uc-in{width:72%;height:62%;border-radius:50%/40%;background:#fff;color:var(--uc,#222);display:grid;place-items:center;font-weight:900;font-size:22px;transform:rotate(-12deg)}
+.uno-card.wild .uc-in{color:#222;font-size:18px}
+.uno-card.big{width:72px;height:108px}
+.uno-card.big .uc-in{font-size:28px}
+.uno-card.dim{filter:saturate(.45) brightness(.7)}
+.uno-card.sel{transform:translateY(-10px);box-shadow:0 0 0 3px var(--accent2)}
+button.uno-card:not(.dim):active{transform:translateY(-6px)}
+.uno-hand{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:6px 0}
+.uno-pick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%}
+.uno-pick button{min-height:56px;border-radius:14px;background:var(--uc);color:#fff;font-weight:900;border:3px solid #fff;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+.tt-opt{font-size:17px}
+.tt-opt.lie{border-color:var(--bad);background:rgba(255,125,125,.12)}
+.tt-opt.truth{border-color:var(--good)}
+.tt-opt.mine{box-shadow:0 0 0 3px rgba(255,255,255,.15)}
+.stk,.pin-go,.pin-more,.pin-x{background:transparent;color:inherit;border:0;font:inherit}
+.stk{background:rgba(255,255,255,.04)}
+.pin-more,.pin-x{font-size:14px;font-weight:800;color:var(--muted)}
+.pin-txt span{color:var(--text)}

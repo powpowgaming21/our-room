@@ -6,13 +6,24 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const G = require('./games');
 const G2 = require('./games2');
+const G3 = require('./games3');
 const X = require('./extras');
 const { createStore, MEDIA_MAX_BYTES } = require('./store');
 const { createPush } = require('./push');
 const zlib = require('zlib');
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const AVATAR_MAX_BYTES = 300 * 1024;
-const MEDIA_TYPES = { image: ['image/jpeg', 'image/png', 'image/webp'], voice: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/aac', 'audio/mpeg'] };
+const GIF_MAX_BYTES = 3 * 1024 * 1024;
+const PIN_MAX = 20;
+// built-in sticker pack: public/stickers/<key>.svg (drawn by tools/make-stickers.js)
+const STICKERS = ['love-you', 'miss-you', 'hug', 'kiss', 'heart-eyes', 'big-heart', 'good-morning', 'good-night', 'thinking-of-you', 'coffee', 'sorry', 'yay', 'hmph', 'call-me', 'counting-days', 'lol'];
+const kindWord = (k) => (k === 'image' ? 'photo' : k === 'voice' ? 'voice note' : k === 'gif' ? 'GIF' : k === 'sticker' ? 'sticker' : 'message');
+function pinSnap(m) { // what the pinned bar needs, even when the message itself isn't loaded on the phone
+  const o = { id: m.id, slot: m.slot, kind: m.kind || null, text: String(m.text || '').slice(0, 120) };
+  if (m.mediaId) o.mediaId = m.mediaId; if (m.dur != null) o.dur = m.dur;
+  return o;
+}
+const MEDIA_TYPES = { image: ['image/jpeg', 'image/png', 'image/webp'], gif: ['image/gif'], voice: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/aac', 'audio/mpeg'] };
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
@@ -117,11 +128,16 @@ function createApp(opts = {}) {
       v.c4 = room.games.c4;
       v.rps = G.rpsView(room, slot);
       Object.assign(v, G2.views(room, slot));
+      Object.assign(v, G3.views(room, slot));
       v.stats = G2.stats(room);
+      { const gm = room.games; const row = (name, e, sc) => ({ name, e, played: sc.a + sc.b + (sc.d || 0), a: sc.a, b: sc.b, d: sc.d || 0 });
+        v.stats.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score));
+        v.stats.together.tt = { fooled: gm.tt.fooled, caught: gm.tt.caught }; }
       Object.assign(v, X.views(room, slot, t));
       const mk = marks(room);
       v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0, partnerRead: mk.read[p] || 0, partnerDelivered: Math.max(mk.dlv[p] || 0, mk.read[p] || 0) };
       v.push = { on: push.has(room, slot), available: push.enabled };
+      v.pins = room.pins || [];
     }
     return v;
   }
@@ -270,7 +286,7 @@ function createApp(opts = {}) {
           ex.rx = rx;
           const upd = await store.setExtra(room.code, id, ex);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.upd', message: upd });
-          if (rx[slot] && m.slot !== slot) notifyPartner(room, slot, { body: 'Reacted ' + rx[slot] + ' to ' + (m.kind === 'image' ? 'your photo' : m.kind === 'voice' ? 'your voice note' : '“' + String(m.text).slice(0, 60) + '”'), tag: 'react', url: '/#chat' }, 'react', 15000);
+          if (rx[slot] && m.slot !== slot) notifyPartner(room, slot, { body: 'Reacted ' + rx[slot] + ' to ' + (m.kind ? 'your ' + kindWord(m.kind) : '“' + String(m.text).slice(0, 60) + '”'), tag: 'react', url: '/#chat' }, 'react', 15000);
         } else if (msg.t === 'chat.unsend') {
           changed = false;
           const id = msg.id | 0; const m = await store.getMessage(room.code, id);
@@ -278,10 +294,20 @@ function createApp(opts = {}) {
           if (m.del) break;
           const upd = await store.unsend(room.code, id, t);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.upd', message: upd });
+          if (room.pins && room.pins.some((x) => x.id === id)) { room.pins = room.pins.filter((x) => x.id !== id); changed = true; }
+        } else if (msg.t === 'chat.pin') { // pin / unpin any message; both phones see the bar change through the room view
+          const id = msg.id | 0; if (!room.pins) room.pins = [];
+          const has = room.pins.some((x) => x.id === id);
+          if (msg.on === false) { if (!has) changed = false; room.pins = room.pins.filter((x) => x.id !== id); break; }
+          if (has) { changed = false; break; }
+          const m = await store.getMessage(room.code, id);
+          if (!m || m.del) { e = 'That message is gone'; break; }
+          if (room.pins.length >= PIN_MAX) { e = 'You can pin up to ' + PIN_MAX + ' messages. Unpin one first 📌'; break; }
+          room.pins.push({ ...pinSnap(m), by: slot, at: t });
         } else if (msg.t === 'chat.search') {
           changed = false;
           if (limited('search:' + room.code + slot, 30, 60e3)) { e = 'Searching a lot! Wait a moment'; break; }
-          const kind = msg.kind === 'image' || msg.kind === 'voice' ? msg.kind : null;
+          const kind = ['image', 'voice', 'gif', 'sticker'].includes(msg.kind) ? msg.kind : null;
           const q = G.clamp(msg.q, 60);
           if (!kind && q.length < 2) { send(ws, { t: 'chat.found', q, kind, results: [] }); break; }
           const results = await store.search(room.code, { q, kind });
@@ -298,9 +324,13 @@ function createApp(opts = {}) {
             const info = await store.mediaInfo(msg.mediaId | 0);
             const me0 = room.members[slot];
             if (!info || info.code !== room.code || info.slot !== slot || info.id === me0.pic || info.id === me0.picPending) { e = 'That file did not upload. Try again'; break; }
-            const kind = info.mime.startsWith('image/') ? 'image' : 'voice';
+            const kind = info.mime === 'image/gif' ? 'gif' : info.mime.startsWith('image/') ? 'image' : 'voice';
             media = { kind, mediaId: info.id };
             if (kind === 'voice') media.dur = Math.max(0, Math.min(60, Number(msg.dur) || 0));
+          }
+          if (msg.sticker != null) {
+            if (!STICKERS.includes(String(msg.sticker))) { e = 'That sticker isn’t in the pack'; break; }
+            media = { kind: 'sticker', sticker: String(msg.sticker) };
           }
           if (!text && !media) { e = 'Type a message first'; break; }
           let re = null;
@@ -308,8 +338,11 @@ function createApp(opts = {}) {
             const q = await store.getMessage(room.code, msg.replyTo | 0);
             if (!q || q.del) { e = 'That message was unsent'; break; }
             re = { id: q.id, slot: q.slot, text: String(q.text || '').slice(0, 120), kind: q.kind || null };
+            if (q.kind === 'gif' || q.kind === 'image') re.text = '';
           }
-          const row = await store.appendMessage(room.code, { slot, text: media ? '' : text, at: t, ...(media || {}), ...(re ? { re } : {}) });
+          const body = media ? (media.kind === 'sticker' ? media.sticker : '') : text;
+          if (media && media.kind === 'sticker') delete media.sticker;
+          const row = await store.appendMessage(room.code, { slot, text: body, at: t, ...(media || {}), ...(re ? { re } : {}) });
           if (msg.cid) row.cid = String(msg.cid).slice(0, 40); // lets the sender swap its "waiting" bubble for the real one
           const other = G.other(slot);
           const watching = socketsFor(room.code).some(([sock, c]) => c.slot === other && c.watching && c.visible !== false && sock.readyState === 1);
@@ -320,7 +353,7 @@ function createApp(opts = {}) {
           if (isConnected(room.code, other)) mk.dlv[other] = Math.max(mk.dlv[other] || 0, row.id);
           if (watching) mk.read[other] = Math.max(mk.read[other] || 0, row.id);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.msg', message: row });
-          notifyPartner(room, slot, { body: media ? (media.kind === 'image' ? '📷 Sent you a photo' : '🎤 Sent you a voice note') : text.slice(0, 140), tag: 'chat', url: '/#chat' });
+          notifyPartner(room, slot, { body: media ? ({ image: '📷 Sent you a photo', voice: '🎤 Sent you a voice note', gif: '🎞️ Sent you a GIF', sticker: '💝 Sent you a sticker' })[media.kind] : text.slice(0, 140), tag: 'chat', url: '/#chat' });
         } else { e = 'Unknown action'; changed = false; }
         break;
       }
@@ -340,6 +373,7 @@ function createApp(opts = {}) {
         else if (msg.t.startsWith('c4.')) e = G.c4(room, slot, msg);
         else if (msg.t.startsWith('rps.')) e = G.rps(room, slot, msg);
         else if (G2.PREFIX[msg.t.split('.')[0]]) e = G2.handle(room, slot, msg);
+        else if (G3.PREFIX[msg.t.split('.')[0]]) e = G3.handle(room, slot, msg, t);
         else { e = 'Unknown action'; changed = false; }
       }
     }
@@ -399,16 +433,19 @@ function createApp(opts = {}) {
       const avatar = String(req.headers['x-purpose'] || '') === 'avatar';
       if (!avatar && !who.room.members.b) return json(res, 400, { error: 'Your person has not joined yet' });
       const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      if (avatar ? !MEDIA_TYPES.image.includes(mime) : ![...MEDIA_TYPES.image, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: avatar ? 'Only photos' : 'Only photos and voice notes' });
-      const limit = avatar ? AVATAR_MAX_BYTES : mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
-      if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return json(res, 413, { error: 'That file is too big' }); }
+      if (avatar ? !MEDIA_TYPES.image.includes(mime) : ![...MEDIA_TYPES.image, ...MEDIA_TYPES.gif, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: avatar ? 'Only photos' : 'Only photos, GIFs and voice notes' });
+      const isGif = mime === 'image/gif';
+      const limit = avatar ? AVATAR_MAX_BYTES : isGif ? GIF_MAX_BYTES : mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
+      const bigMsg = isGif ? 'That GIF is too big. GIFs can be up to 3 MB' : 'That file is too big';
+      if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return json(res, 413, { error: bigMsg }); }
       const chunks = []; let size = 0; let tooBig = false;
       await new Promise((resolve, reject) => {
         req.on('data', (c) => { size += c.length; if (size > limit) { tooBig = true; req.destroy(); resolve(); } else chunks.push(c); });
         req.on('end', resolve); req.on('error', reject);
       }).catch(() => {});
-      if (tooBig) return json(res, 413, { error: 'That file is too big' });
+      if (tooBig) return json(res, 413, { error: bigMsg });
       if (!size) return json(res, 400, { error: 'Empty file' });
+      if (isGif && !/^GIF8[79]a/.test(Buffer.concat(chunks).subarray(0, 6).toString('latin1'))) return json(res, 415, { error: 'That doesn’t look like a GIF' });
       const id = await store.saveMedia(who.room.code, who.slot, mime, Buffer.concat(chunks), now());
       if (avatar) { // remember it as "not yet chosen"; an earlier unused upload is thrown away
         const me = who.room.members[who.slot];
@@ -524,7 +561,7 @@ function createApp(opts = {}) {
       }
       await store.init();
       rooms = await store.loadAll();
-      for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; G2.ensureGames(r); }
+      for (const r of Object.values(rooms)) { if (!r.chatUnseen) r.chatUnseen = { a: 0, b: 0 }; G2.ensureGames(r); G3.ensureGames(r); }
       await new Promise((r) => server.listen(port, host, r));
       return server.address().port;
     },
@@ -539,7 +576,7 @@ function createApp(opts = {}) {
   };
 }
 
-module.exports = { createApp, EMOJIS, COLORS };
+module.exports = { createApp, EMOJIS, COLORS, STICKERS };
 
 if (require.main === module) {
   const app = createApp();

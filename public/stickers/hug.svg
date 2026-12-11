@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><style>
+.bob{animation:bob 1.6s ease-in-out infinite;transform-origin:100px 150px}
+.bob2{animation:bob 1.6s ease-in-out .4s infinite;transform-origin:100px 150px}
+.beat{animation:beat 1.1s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.float{animation:float 2.4s ease-in-out infinite}
+.float2{animation:float 2.4s ease-in-out .8s infinite}
+.spin{animation:spin 8s linear infinite;transform-box:fill-box;transform-origin:center}
+.wig{animation:wig 1s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+.tear{animation:tear 1.4s ease-in infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes beat{0%,100%{transform:scale(1)}15%{transform:scale(1.18)}30%{transform:scale(1)}45%{transform:scale(1.12)}}
+@keyframes float{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-26px);opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes wig{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes tear{0%{transform:translateY(0);opacity:1}100%{transform:translateY(14px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><g class="bob"><path d="M30 116.9 C30 61.699999999999996 122 61.699999999999996 122 116.9 C122 149.1 30 149.1 30 116.9Z" fill="#ffb8a8" stroke="#4a2b36" stroke-width="3.68"/><ellipse cx="50.7" cy="115.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><ellipse cx="101.3" cy="115.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><path d="M55.76 104.48 Q60.36 109.08 64.96 104.48" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/><path d="M87.04 104.48 Q91.64 109.08 96.24 104.48" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/><path d="M70.48 119.2 Q76 125.64 81.52 119.2" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/></g><g class=""><path d="M78 116.9 C78 61.699999999999996 170 61.699999999999996 170 116.9 C170 149.1 78 149.1 78 116.9Z" fill="#cdb8ff" stroke="#4a2b36" stroke-width="3.68"/><ellipse cx="98.7" cy="115.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><ellipse cx="149.3" cy="115.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><path d="M103.76 104.48 Q108.36 109.08 112.96 104.48" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/><path d="M135.04 104.48 Q139.64 109.08 144.23999999999998 104.48" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/><path d="M118.48 119.2 Q124 125.64 129.52 119.2" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/></g><path d="M50 128 Q100 150 150 124" stroke="#4a2b36" stroke-width="12" stroke-linecap="round" fill="none"/><path d="M50 128 Q100 150 150 124" stroke="#ffb8a8" stroke-width="6" stroke-linecap="round" fill="none"/><g class="float"><path class="" transform="translate(100 30) scale(0.8)" d="M0 6 C-10 -6 -22 4 -12 14 L0 26 L12 14 C22 4 10 -6 0 6Z" fill="#ff5f7e" stroke="#4a2b36" stroke-width="3.75" stroke-linejoin="round"/></g><text x="100" y="182" text-anchor="middle" font-family="'Arial Rounded MT Bold','Nunito','Varela Round',system-ui,sans-serif" font-weight="900" font-size="30" fill="#fff" stroke="#4a2b36" stroke-width="6" paint-order="stroke" stroke-linejoin="round">hugs!</text></svg>

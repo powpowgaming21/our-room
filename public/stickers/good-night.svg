@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><style>
+.bob{animation:bob 1.6s ease-in-out infinite;transform-origin:100px 150px}
+.bob2{animation:bob 1.6s ease-in-out .4s infinite;transform-origin:100px 150px}
+.beat{animation:beat 1.1s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.float{animation:float 2.4s ease-in-out infinite}
+.float2{animation:float 2.4s ease-in-out .8s infinite}
+.spin{animation:spin 8s linear infinite;transform-box:fill-box;transform-origin:center}
+.wig{animation:wig 1s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+.tear{animation:tear 1.4s ease-in infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes beat{0%,100%{transform:scale(1)}15%{transform:scale(1.18)}30%{transform:scale(1)}45%{transform:scale(1.12)}}
+@keyframes float{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-26px);opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes wig{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes tear{0%{transform:translateY(0);opacity:1}100%{transform:translateY(14px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><path d="M160 30 a26 26 0 1 0 14 40 a20 20 0 1 1 -14 -40Z" fill="#ffe08a" stroke="#4a2b36" stroke-width="4"/><text class="float" x="128" y="60" font-family="system-ui,sans-serif" font-weight="900" font-size="22" fill="#fff" stroke="#4a2b36" stroke-width="4" paint-order="stroke">z</text><g class=""><path d="M40 123.5 C40 63.5 140 63.5 140 123.5 C140 158.5 40 158.5 40 123.5Z" fill="#cdb8ff" stroke="#4a2b36" stroke-width="4"/><ellipse cx="62.5" cy="122" rx="6.5" ry="4" fill="#ff7c98" opacity=".55"/><ellipse cx="117.5" cy="122" rx="6.5" ry="4" fill="#ff7c98" opacity=".55"/><path d="M68 110 Q73 115 78 110" fill="none" stroke="#4a2b36" stroke-width="3" stroke-linecap="round"/><path d="M102 110 Q107 115 112 110" fill="none" stroke="#4a2b36" stroke-width="3" stroke-linecap="round"/><path d="M85 128 L95 128" stroke="#4a2b36" stroke-width="3" stroke-linecap="round"/></g><path d="M58 84 q32 -40 64 0" fill="#ff8fb0" stroke="#4a2b36" stroke-width="4"/><circle cx="90" cy="58" r="7" fill="#fff" stroke="#4a2b36" stroke-width="3"/><text x="100" y="184" text-anchor="middle" font-family="'Arial Rounded MT Bold','Nunito','Varela Round',system-ui,sans-serif" font-weight="900" font-size="28" fill="#fff" stroke="#4a2b36" stroke-width="6" paint-order="stroke" stroke-linejoin="round">night night</text></svg>

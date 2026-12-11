@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><style>
+.bob{animation:bob 1.6s ease-in-out infinite;transform-origin:100px 150px}
+.bob2{animation:bob 1.6s ease-in-out .4s infinite;transform-origin:100px 150px}
+.beat{animation:beat 1.1s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.float{animation:float 2.4s ease-in-out infinite}
+.float2{animation:float 2.4s ease-in-out .8s infinite}
+.spin{animation:spin 8s linear infinite;transform-box:fill-box;transform-origin:center}
+.wig{animation:wig 1s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+.tear{animation:tear 1.4s ease-in infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes beat{0%,100%{transform:scale(1)}15%{transform:scale(1.18)}30%{transform:scale(1)}45%{transform:scale(1.12)}}
+@keyframes float{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-26px);opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes wig{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes tear{0%{transform:translateY(0);opacity:1}100%{transform:translateY(14px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><g class=""><path d="M30 122.9 C30 67.69999999999999 122 67.69999999999999 122 122.9 C122 155.1 30 155.1 30 122.9Z" fill="#a8e8c8" stroke="#4a2b36" stroke-width="3.68"/><ellipse cx="50.7" cy="121.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><ellipse cx="101.3" cy="121.52" rx="5.98" ry="3.68" fill="#ff7c98" opacity=".55"/><ellipse cx="60.36" cy="110.48" rx="3.68" ry="5.06" fill="#4a2b36"/><circle cx="61.74" cy="108.64" r="1.38" fill="#fff"/><ellipse cx="91.64" cy="110.48" rx="3.68" ry="5.06" fill="#4a2b36"/><circle cx="93.02" cy="108.64" r="1.38" fill="#fff"/><path d="M70.48 125.2 Q76 131.64000000000001 81.52 125.2" fill="none" stroke="#4a2b36" stroke-width="2.76" stroke-linecap="round"/></g><rect x="120" y="96" width="44" height="50" rx="8" fill="#fff" stroke="#4a2b36" stroke-width="4"/><path d="M164 106 q16 0 16 14 q0 14 -16 14" fill="none" stroke="#4a2b36" stroke-width="4"/><path d="M128 104 h28" stroke="#a0623c" stroke-width="6" stroke-linecap="round"/><path class="" transform="translate(142 116) scale(0.5)" d="M0 6 C-10 -6 -22 4 -12 14 L0 26 L12 14 C22 4 10 -6 0 6Z" fill="#ff5f7e" stroke="#4a2b36" stroke-width="6" stroke-linejoin="round"/><path class="float" d="M134 86 q-6 -10 0 -18 M148 86 q-6 -10 0 -18" stroke="#4a2b36" stroke-width="3" fill="none" stroke-linecap="round"/><text x="100" y="186" text-anchor="middle" font-family="'Arial Rounded MT Bold','Nunito','Varela Round',system-ui,sans-serif" font-weight="900" font-size="26" fill="#fff" stroke="#4a2b36" stroke-width="6" paint-order="stroke" stroke-linejoin="round">coffee date?</text></svg>

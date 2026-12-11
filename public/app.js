@@ -3,8 +3,8 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
-  const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml'];
+  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
+  const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -37,7 +37,7 @@
     joinCode: '', resuming: false, notice: '', draft: {}, sheet: null, skew: 0, installEvt: null, tries: 0, busy: false,
     chat: { messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false },
     partnerTyping: false,
-    outbox: ls.get('outbox', []), replyTo: null, menu: null, search: null, pushLocal: null, update: false,
+    outbox: ls.get('outbox', []), replyTo: null, menu: null, search: null, pushLocal: null, update: false, picker: null, pinsOpen: false,
   };
   // last known room + recent chat, so the app paints instantly while the free server wakes up
   { const c = ls.get('roomCache', null); if (S.session && c && c.code === S.session.code) { S.room = c; S.stale = true; }
@@ -64,7 +64,7 @@
     if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
     tx({ t: 'chat.seen', upTo: lastId() });
   }
-  function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); S.menu = null; S.search = null; }
+  function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); S.menu = null; S.search = null; S.picker = null; S.pinsOpen = false; }
   // tell the partner we're typing: one "on" per 2s while keys are pressed, "off" 3s after the last key, on send or on leaving
   const TY = { on: false, lastSent: 0, idle: null };
   function typing(on) {
@@ -349,7 +349,7 @@
         h('span', { class: 'chev' }, '›')),
       h('h2', null, 'Just us'),
       h('div', { class: 'grid2' }, cozyTiles(r).map((t) => h('button', { class: 'tile cozy-' + t.v, onclick: t.on || (() => go(t.v)) },
-        t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
+        t.b ? h('span', { class: 'badge' }, t.b) : (t.n ? h('span', { class: 'badge calm' }, 'New') : null), h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
       tabbar(r));
   }
   function streakCard(r) {
@@ -653,6 +653,9 @@
     const p = r.partner; const mine = (s) => s === r.slot;
     const td0 = r.td || {}; const dg0 = r.dg || {};
     return [
+      { v: 'uno', e: '🎴', t: 'Uno', d: 'Match colours, stack +4s', b: r.uno && !r.uno.winner && mine(r.uno.turn) ? 'Your turn' : null, n: true },
+      { v: 'er', e: '🧩', t: 'Emoji riddles', d: 'Guess the movie, song or phrase', b: r.er && !r.er.over && !r.er.solved && !r.er.out ? (r.er.partner.solved ? p.name + ' got it' : null) : null, n: true },
+      { v: 'tt', e: '🤥', t: 'Two truths & a lie', d: 'Spot the fib', b: r.tt && ((r.tt.phase === 'write' && r.tt.iAmTeller) || (r.tt.phase === 'guess' && !r.tt.iAmTeller)) ? 'Your turn' : null, n: true },
       { v: 'wyr', e: '🤔', t: 'Would you rather', d: 'Pick in secret, then reveal', b: r.wyr.partnerPicked && !r.wyr.mine ? p.name + ' picked' : null },
       { v: 'ml', e: '👉', t: 'Most likely to', d: 'Point at each other', b: r.ml && r.ml.partnerPicked && !r.ml.mine ? p.name + ' picked' : null },
       { v: 'tv', e: '💭', t: 'Trivia about us', d: 'How well do you know them?', b: r.tv && r.tv.partnerLocked && !r.tv.mine ? 'Your turn' : (r.tv && r.tv.both && r.tv.aboutMe && r.tv.judged == null ? 'Judge' : null) },
@@ -680,7 +683,7 @@
     return h('div', { class: 'stack' }, topBar(r),
       h('h2', null, 'Play together'),
       h('div', { class: 'grid2' }, gameTiles(r).map((t) => h('button', { class: 'tile', onclick: () => go(t.v) },
-        t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
+        t.b ? h('span', { class: 'badge' }, t.b) : (t.n ? h('span', { class: 'badge calm' }, 'New') : null), h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
       tabbar(r));
   }
   function stats(r) {
@@ -705,6 +708,8 @@
         h('div', { class: 'strow two' }, h('span', null, '🌅 Days you both answered'), h('b', null, String(st.daily.both))),
         h('div', { class: 'strow two' }, h('span', null, '🤔 Would you rather matches'), h('b', null, tw.wyr.matched + ' / ' + tw.wyr.total)),
         h('div', { class: 'strow two' }, h('span', null, '👉 Most likely to: agreed'), h('b', null, tw.ml.agreed + ' / ' + tw.ml.total))),
+      tw.tt ? h('div', { class: 'card stack stats' }, h('b', null, '🤥 Two truths & a lie'), head,
+        line('Lies caught', tw.tt.caught[me], tw.tt.caught[them]), line('Fooled the other', tw.tt.fooled[me], tw.tt.fooled[them])) : null,
       h('div', { class: 'card stack stats' }, h('b', null, 'Game record'),
         played.length ? [h('div', { class: 'strow four head' }, h('span', null, 'Game'), h('span', null, 'Played'), h('span', { style: '--c:' + r.me.color }, r.me.name), h('span', { style: '--c:' + p.color }, p.name)),
           played.map((g) => h('div', { class: 'strow four' }, h('span', null, g.e + ' ' + g.name), h('b', null, String(g.played)), h('b', null, String(g[me])), h('b', null, String(g[them]))))]
@@ -999,6 +1004,108 @@
     return h('div', { class: 'stack' }, parts);
   }
 
+  // ----- emoji riddles -----
+  function er(r) {
+    const g = r.er; const p = r.partner; const me = r.slot, them = me === 'a' ? 'b' : 'a';
+    const go2 = () => { const t = draft('er-g'); if (!t) return toast('Type a guess'); act({ t: 'er.guess', text: t }); clearDraft('er-g'); };
+    const parts = [back('Emoji riddles'), scoreboard(r, g.score),
+      h('div', { class: 'qcard er-card' }, h('div', { class: 'muted small' }, 'Round ' + g.round + ' · ' + g.cat + ' · ' + g.words + (g.words === 1 ? ' word' : ' words')), h('div', { class: 'er-emoji' }, g.emoji),
+        g.hint ? h('div', { class: 'er-hint' }, g.hint) : null)];
+    const list = (arr) => arr && arr.length ? h('div', { class: 'er-guesses' }, arr.map((x) => h('span', { class: 'er-g ' + (x.ok ? 'ok' : 'no') }, (x.ok ? '✅ ' : '❌ ') + x.w))) : null;
+    if (g.over) {
+      parts.push(h('div', { class: 'banner ' + (g.winner === me ? 'good' : 'warm') + ' pop' }, 'It was “' + g.answer + '”. ' + (g.winner === 'd' ? 'You both got it at once! 🤝' : g.winner === me ? 'You got it first! 🎉' : g.winner === them ? p.name + ' got it first!' : 'Nobody got it this time 😅')),
+        h('div', { class: 'ans', style: '--c:' + r.me.color }, h('div', { class: 'nm' }, nameTag(r.me)), list(g.mine) || h('span', { class: 'muted small' }, 'Gave up')),
+        h('div', { class: 'ans', style: '--c:' + p.color }, h('div', { class: 'nm' }, nameTag(p)), list(g.partner.guesses) || h('span', { class: 'muted small' }, 'Gave up')),
+        h('button', { class: 'btn primary', onclick: () => act({ t: 'er.next' }) }, 'Next riddle →'));
+    } else {
+      parts.push(list(g.mine));
+      if (g.solved) parts.push(h('div', { class: 'banner good pop' }, 'You got it! 🎉'), h('p', { class: 'wait' }, 'Waiting for ' + p.name + '…'));
+      else if (g.out) parts.push(h('div', { class: 'banner warm' }, 'Out of guesses'), h('p', { class: 'wait' }, 'Waiting for ' + p.name + '…'));
+      else parts.push(field('er-g', { placeholder: 'Your guess…', max: 60, enter: 'go', onEnter: go2 }),
+        h('button', { class: 'btn primary', onclick: go2 }, 'Guess (' + (g.tries - g.mine.length) + ' left)'),
+        h('div', { class: 'three', style: 'grid-template-columns:1fr 1fr' },
+          h('button', { class: 'btn soft', disabled: !!g.hint, onclick: () => act({ t: 'er.hint' }) }, '💡 Hint'),
+          h('button', { class: 'btn ghost', onclick: () => act({ t: 'er.giveup' }) }, 'Give up')));
+      parts.push(h('p', { class: 'muted small center' }, g.partner.solved ? p.name + ' solved it 👀' : g.partner.out ? p.name + ' is out of guesses' : g.partner.n ? p.name + ' has guessed ' + g.partner.n + (g.partner.n === 1 ? ' time' : ' times') : p.name + ' hasn’t guessed yet'),
+        h('button', { class: 'btn ghost', onclick: () => act({ t: 'er.next' }) }, 'Skip this one'));
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- uno -----
+  const UNO_COL = { r: '#e8454f', y: '#f2c230', g: '#3fae5a', b: '#3b7de0' };
+  const UNO_NAME = { r: 'Red', y: 'Yellow', g: 'Green', b: 'Blue' };
+  const unoFace = (c) => { if (c === 'W') return '🌈'; if (c === 'W4') return '+4'; const v = c.slice(1); return v === 'S' ? '⊘' : v === 'R' ? '⇄' : v === 'D' ? '+2' : v; };
+  const unoLabel = (c) => (c === 'W' ? 'Wild' : c === 'W4' ? 'Wild draw four' : UNO_NAME[c[0]] + ' ' + ({ S: 'skip', R: 'reverse', D: 'draw two' }[c.slice(1)] || c.slice(1)));
+  function unoCard(c, o = {}) {
+    const wild = c === 'W' || c === 'W4';
+    return h(o.onclick ? 'button' : 'div', { class: 'uno-card' + (wild ? ' wild' : '') + (o.dim ? ' dim' : '') + (o.big ? ' big' : '') + (o.sel ? ' sel' : ''), style: wild ? null : '--uc:' + UNO_COL[c[0]], 'aria-label': unoLabel(c), onclick: o.onclick || null },
+      h('span', { class: 'uc-in' }, unoFace(c)));
+  }
+  function unoPlayable(g, c) { const v = (x) => (x === 'W' || x === 'W4' ? x : x.slice(1)); return c === 'W' || c === 'W4' || c[0] === g.color || v(c) === v(g.top); }
+  function uno(r) {
+    const g = r.uno; const p = r.partner; const me = r.slot; const myTurn = g.turn === me && !g.winner;
+    const U = S.uno || (S.uno = { wild: null });
+    if (U.wild != null && (!myTurn || !g.hand[U.wild] || !/^W/.test(g.hand[U.wild]))) U.wild = null;
+    const play = (i) => { const c = g.hand[i]; if (c === 'W' || c === 'W4') { U.wild = i; render(); return; } act({ t: 'uno.play', i }); };
+    const lastTxt = (() => { const l = g.last; if (!l) return null; const who = l.by === me ? 'You' : p.name;
+      if (l.act === 'draw') return who + ' drew a card'; if (l.act === 'pass') return who + ' passed';
+      const c = l.card; const v = c === 'W' || c === 'W4' ? c : c.slice(1);
+      return who + ' played ' + unoLabel(c) + (c === 'W' || c === 'W4' ? ' → ' + UNO_NAME[l.color] : '') + (v === 'D' || v === 'W4' || v === 'S' || v === 'R' ? (l.by === me ? ' · you go again' : ' · ' + p.name + ' goes again') : ''); })();
+    const sorted = g.hand.map((c, i) => [c, i]).sort((x, y) => (x[0][0] + x[0]).localeCompare(y[0][0] + y[0]));
+    const parts = [back('Uno'), simpleScore(r, g.score),
+      h('div', { class: 'uno-opp' }, avatar(p, 'sm'), h('div', { class: 'uno-backs' }, Array.from({ length: Math.min(g.partnerCount, 14) }, () => h('i', { class: 'uno-back' }))), h('b', null, g.partnerCount + (g.partnerCount === 1 ? ' card · UNO!' : ' cards'))),
+      h('div', { class: 'uno-table' },
+        h('button', { class: 'uno-deck', 'aria-label': 'Draw a card', disabled: !myTurn || g.drew, onclick: () => act({ t: 'uno.draw' }) }, h('span', null, 'UNO'), h('small', null, 'Draw · ' + g.deckLeft)),
+        unoCard(g.top, { big: true }),
+        h('div', { class: 'uno-color', style: '--uc:' + UNO_COL[g.color] }, h('i'), UNO_NAME[g.color])),
+      lastTxt ? h('p', { class: 'muted small center' }, lastTxt) : null];
+    if (g.winner) parts.push(h('div', { class: 'banner ' + (g.winner === me ? 'good' : 'warm') + ' pop' }, g.winner === me ? 'UNO! You win! 🎉' : p.name + ' wins this one!'), h('button', { class: 'btn primary', onclick: () => act({ t: 'uno.again' }) }, 'Play again 🔁'));
+    else parts.push(h('div', { class: 'banner' + (myTurn ? ' good' : '') }, myTurn ? (g.drew ? 'Play a card or pass' : 'Your turn ✨ Play a matching card or draw') : 'Waiting for ' + p.name + '…'));
+    if (U.wild != null) parts.push(h('div', { class: 'card stack center pop' }, h('b', null, 'Choose a colour'), h('div', { class: 'uno-pick' }, ['r', 'y', 'g', 'b'].map((c) => h('button', { style: '--uc:' + UNO_COL[c], 'aria-label': UNO_NAME[c], onclick: () => { const i = U.wild; U.wild = null; act({ t: 'uno.play', i, color: c }); } }, UNO_NAME[c]))),
+      h('button', { class: 'btn ghost small', onclick: () => { U.wild = null; render(); } }, 'Cancel')));
+    parts.push(h('div', { class: 'uno-hand' }, sorted.map(([c, i]) => { const ok = myTurn && unoPlayable(g, c); return unoCard(c, { onclick: () => (ok ? play(i) : toast(myTurn ? 'That card doesn’t match' : 'Wait for your turn')), dim: myTurn && !ok, sel: U.wild === i }); })));
+    if (myTurn && g.drew) parts.push(h('button', { class: 'btn soft', onclick: () => act({ t: 'uno.pass' }) }, 'Pass →'));
+    if (g.winner && g.partnerHand && g.partnerHand.length) parts.push(h('p', { class: 'muted small center' }, p.name + ' still had: ' + g.partnerHand.map(unoLabel).join(', ')));
+    parts.push(h('p', { class: 'muted small center' }, 'Only you can see your cards. Skip, reverse, +2 and +4 give you another turn.'));
+    return h('div', { class: 'stack' }, parts);
+  }
+
+  // ----- two truths and a lie -----
+  function tt(r) {
+    const g = r.tt; const p = r.partner; const me = r.slot, them = me === 'a' ? 'b' : 'a';
+    const parts = [back('Two truths & a lie'),
+      h('div', { class: 'score' }, [[r.me, me], [p, them]].map(([x, s2]) => h('div', { class: 's', style: '--c:' + x.color }, h('b', null, g.caught[s2] + ' · ' + g.fooled[s2]), h('span', null, x.name + ': caught · fooled'))))];
+    if (g.phase === 'write') {
+      if (g.iAmTeller) {
+        const sendIt = () => { const a = draft('tt-1'), b = draft('tt-2'), l = draft('tt-l'); if (!a || !b || !l) return toast('Fill in all three'); act({ t: 'tt.write', truths: [a, b], lie: l }); ['tt-1', 'tt-2', 'tt-l'].forEach((k) => clearDraft(k)); };
+        parts.push(h('h2', { class: 'center' }, 'Your turn: write about yourself'),
+          h('label', { class: 'lbl', for: 'tt-1' }, '✅ Truth #1'), field('tt-1', { placeholder: 'Something true…', max: 140 }),
+          h('label', { class: 'lbl', for: 'tt-2' }, '✅ Truth #2'), field('tt-2', { placeholder: 'Another true thing…', max: 140 }),
+          h('label', { class: 'lbl', for: 'tt-l' }, '🤥 The lie'), field('tt-l', { placeholder: 'Something believable but false…', max: 140 }),
+          h('button', { class: 'btn primary', onclick: sendIt }, 'Shuffle & send 🔀'),
+          h('p', { class: 'muted small center' }, 'They get shuffled, so ' + p.name + ' can’t tell from the order.'));
+      } else parts.push(h('div', { class: 'card stack center' }, h('div', { style: 'font-size:48px' }, '✍️'), h('h2', null, p.name + ' is writing…'), h('p', { class: 'wait' }, 'Two truths and one lie, coming up')));
+      parts.push(h('p', { class: 'muted small center' }, 'One writes, the other guesses the lie, then you swap.'));
+    } else {
+      const done = g.phase === 'done';
+      parts.push(h('div', { class: 'muted small center' }, done ? 'Round ' + g.round + ' result' : g.iAmTeller ? p.name + ' is guessing which one is your lie…' : 'Which one is ' + p.name + '’s lie?'));
+      parts.push(h('div', { class: 'stack', style: 'gap:10px' }, g.items.map((txt, i) => {
+        const isLie = g.lie === i; const picked = g.guess === i;
+        const cls = 'opt tt-opt' + (done && isLie ? ' lie' : '') + (done && !isLie ? ' truth' : '') + (picked ? ' mine' : '');
+        return h('button', { class: cls, disabled: done || g.iAmTeller, onclick: () => act({ t: 'tt.guess', i }) },
+          h('span', { class: 'big' }, done || g.iAmTeller ? (isLie ? '🤥' : '✅') : ['1️⃣', '2️⃣', '3️⃣'][i]),
+          h('span', { class: 'grow' }, txt, picked ? h('div', { class: 'muted small' }, (g.iAmTeller ? p.name : 'You') + ' picked this as the lie') : null));
+      })));
+      if (done) {
+        const right = g.guess === g.lie; const iGuessed = !g.iAmTeller;
+        parts.push(h('div', { class: 'banner ' + (right ? 'good' : 'warm') + ' pop' }, right ? (iGuessed ? 'You caught the lie! 🕵️' : p.name + ' caught your lie! 🕵️') : (iGuessed ? p.name + ' fooled you! 😏' : 'You fooled ' + p.name + '! 😏')),
+          h('button', { class: 'btn primary', onclick: () => act({ t: 'tt.next' }) }, 'Swap: ' + (g.iAmTeller ? p.name + ' writes next' : 'your turn to write') + ' →'));
+      } else if (!g.iAmTeller) parts.push(h('p', { class: 'muted small center' }, 'Tap the one you think is the lie.'));
+    }
+    return h('div', { class: 'stack' }, parts);
+  }
+
   // ----- who's most likely to -----
   function ml(r) {
     const g = r.ml; const p = r.partner; const me = r.slot;
@@ -1090,6 +1197,7 @@
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
     inp.onchange = async () => {
       const f = inp.files && inp.files[0]; if (!f) return;
+      if (isGif(f)) return sendGif(f);
       S.sending = 'photo'; render();
       try {
         const blob = await compressImage(f);
@@ -1099,6 +1207,53 @@
       S.sending = null; render();
     };
     inp.click();
+  }
+  // ---- GIFs: sent exactly as picked (no re-encoding) so they keep moving ----
+  const GIF_MAX = 3 * 1024 * 1024;
+  const isGif = (f) => f && (f.type === 'image/gif' || /\.gif$/i.test(f.name || ''));
+  const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
+  async function sendGif(f) {
+    if (f.size > GIF_MAX) return toast('That GIF is ' + mb(f.size) + '. GIFs can be up to 3 MB');
+    const head = new Uint8Array(await f.slice(0, 6).arrayBuffer());
+    if (String.fromCharCode(...head).slice(0, 4) !== 'GIF8') return toast('That doesn’t look like a GIF');
+    S.sending = 'GIF'; S.picker = null; render();
+    try { const id = await upload(f, 'image/gif'); S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, replyTo: takeReply() }); }
+    catch (e) { toast(e.message); }
+    S.sending = null; render();
+  }
+  function pickGif() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/gif';
+    inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; if (!isGif(f)) return toast('Pick a .gif file (photos go through 📷)'); sendGif(f); };
+    inp.click();
+  }
+  // a GIF or photo pasted into the message box (some keyboards paste GIFs) is sent right away
+  function onPaste(e) {
+    const f = [...((e.clipboardData && e.clipboardData.files) || [])].find((x) => /^image\//.test(x.type)); if (!f) return;
+    e.preventDefault();
+    if (isGif(f)) return sendGif(f);
+    S.sending = 'photo'; render();
+    compressImage(f).then((b) => upload(b, 'image/jpeg')).then((id) => { S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, replyTo: takeReply() }); })
+      .catch((er) => toast(er.message === 'bad image' ? 'Couldn’t read that picture' : er.message)).finally(() => { S.sending = null; render(); });
+  }
+  // ---- built-in sticker pack (SVG files in /stickers, nothing to download from other sites) ----
+  const STICKERS = [['love-you', 'love you'], ['miss-you', 'miss you'], ['hug', 'hugs'], ['kiss', 'mwah'], ['heart-eyes', 'obsessed'], ['big-heart', 'yours'], ['good-morning', 'good morning'], ['good-night', 'night night'], ['thinking-of-you', 'thinking of you'], ['coffee', 'coffee date?'], ['sorry', 'sorry'], ['yay', 'yay'], ['hmph', 'hmph'], ['call-me', 'call me?'], ['counting-days', 'counting days'], ['lol', 'LOL']];
+  const stickerName = (k) => { const x = STICKERS.find((s2) => s2[0] === k); return x ? x[1] : 'sticker'; };
+  const stickerImg = (k, cls) => h('img', { class: cls || 'sticker-img', src: '/stickers/' + k + '.svg', alt: 'Sticker: ' + stickerName(k), draggable: 'false' });
+  function sendSticker(k) {
+    S.picker = null; S.chat.stickBottom = true;
+    act({ t: 'chat.send', sticker: k, replyTo: takeReply() }); render();
+  }
+  function pickerPanel() {
+    const P = S.picker; const tab = (k, label) => h('button', { class: 'pk-tab' + (P.tab === k ? ' sel' : ''), onclick: () => { P.tab = k; render(); } }, label);
+    return h('div', { class: 'picker-panel pop', role: 'dialog', 'aria-label': 'Stickers and GIFs' },
+      h('div', { class: 'pk-tabs' }, tab('stickers', '💝 Stickers'), tab('gifs', '🎞️ GIFs'), h('span', { class: 'grow' }), h('button', { class: 'iconbtn sm', 'aria-label': 'Close stickers', onclick: () => { S.picker = null; render(); } }, '✕')),
+      P.tab === 'stickers'
+        ? h('div', { class: 'sticker-grid' }, STICKERS.map(([k, n]) => h('button', { class: 'stk', 'aria-label': 'Send sticker ' + n, onclick: () => sendSticker(k) }, stickerImg(k))))
+        : h('div', { class: 'stack center gif-pane' },
+          h('div', { class: 'gif-ico' }, '🎞️'),
+          h('button', { class: 'btn primary', onclick: pickGif, disabled: !!S.sending }, 'Pick a GIF from your phone'),
+          h('p', { class: 'muted small' }, 'GIFs stay animated. Up to 3 MB each.'),
+          h('p', { class: 'muted small' }, 'Tip: save a GIF from your keyboard or the web to your gallery, then pick it here. You can also paste a GIF into the message box.')));
   }
   // voice: tap 🎤 to record, tap ✓ to send, ✕ to cancel; stops by itself at 60s
   const REC = { rec: null, stream: null, start: 0, timer: null, chunks: [], cancel: false };
@@ -1160,6 +1315,12 @@
       return u ? h('img', { class: 'chat-img', src: u, alt: 'photo', onclick: () => { S.viewer = u; render(); } })
         : h('div', { class: 'chat-img ph' }, st.err ? 'Photo couldn’t load' : 'Loading photo…');
     }
+    if (m.kind === 'gif') {
+      const u = mediaUrl(m.mediaId); const st = MEDIA.get(m.mediaId) || {};
+      return u ? h('div', { class: 'gif-wrap' }, h('img', { class: 'chat-img gif', src: u, alt: 'GIF', onclick: () => { S.viewer = u; render(); } }), h('span', { class: 'gif-tag' }, 'GIF'))
+        : h('div', { class: 'chat-img ph' }, st.err ? 'GIF couldn’t load' : 'Loading GIF…');
+    }
+    if (m.kind === 'sticker') return stickerImg(m.text);
     if (m.kind === 'voice') {
       mediaUrl(m.mediaId); // fetch ahead so a tap plays right away
       const playing = PLAY.id === m.mediaId && PLAY.audio && !PLAY.audio.paused;
@@ -1171,7 +1332,8 @@
   }
   // ----- reactions, replies, unsend, seen marks -----
   const REACTS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
-  const snippet = (m) => (m.kind === 'image' ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice note' : String(m.text || '').slice(0, 120));
+  const snippet = (m) => (m.kind === 'image' ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice note' : m.kind === 'gif' ? '🎞️ GIF' : m.kind === 'sticker' ? '💝 Sticker: ' + stickerName(m.text) : String(m.text || '').slice(0, 120));
+  const kindWord = (k) => (k === 'image' ? 'photo' : k === 'voice' ? 'voice note' : k === 'gif' ? 'GIF' : k === 'sticker' ? 'sticker' : 'message');
   function tick(r, m) {
     if (m.pending) return h('span', { class: 'tick wait', title: 'Waiting to send' }, '🕓');
     const c = r.chat || {};
@@ -1190,7 +1352,7 @@
   function quote(r, re) {
     const who = re.slot === r.slot ? r.me : r.partner;
     return h('button', { class: 'quote', style: '--c:' + who.color, onclick: (e) => { e.stopPropagation(); jumpTo(re.id); } },
-      h('b', null, who.name), h('span', null, re.del ? '🚫 Message unsent' : re.kind === 'image' ? '📷 Photo' : re.kind === 'voice' ? '🎤 Voice note' : re.text));
+      h('b', null, who.name), h('span', null, re.del ? '🚫 Message unsent' : snippet(re)));
   }
   function msgMenu(r, m) {
     const mine = m.slot === r.slot; const myRx = m.rx && m.rx[r.slot];
@@ -1198,18 +1360,38 @@
       h('div', { class: 'rx-pick' }, REACTS.map((e) => h('button', { class: myRx === e ? 'sel' : '', 'aria-label': 'React ' + e, onclick: (ev) => { ev.stopPropagation(); S.menu = null; act({ t: 'chat.react', id: m.id, e }); render(); } }, e))),
       h('div', { class: 'row' },
         h('button', { class: 'btn soft small', onclick: (ev) => { ev.stopPropagation(); S.menu = null; S.replyTo = { id: m.id, slot: m.slot, text: snippet(m), kind: m.kind || null }; render(); const el = $(S.mini ? 'm-text' : 'c-text'); if (el) el.focus(); } }, '↩ Reply'),
+        h('button', { class: 'btn soft small', onclick: (ev) => { ev.stopPropagation(); S.menu = null; act({ t: 'chat.pin', id: m.id, on: !isPinned(m.id) }); render(); } }, isPinned(m.id) ? '📌 Unpin' : '📌 Pin'),
         !m.kind ? h('button', { class: 'btn soft small', onclick: (ev) => { ev.stopPropagation(); S.menu = null; copy(m.text, 'Copied'); render(); } }, 'Copy') : null,
-        mine ? h('button', { class: 'btn bad small', onclick: (ev) => { ev.stopPropagation(); if (!confirm('Unsend this ' + (m.kind === 'image' ? 'photo' : m.kind === 'voice' ? 'voice note' : 'message') + '? It disappears for both of you.')) return; S.menu = null; act({ t: 'chat.unsend', id: m.id }); } }, 'Unsend') : null));
+        mine ? h('button', { class: 'btn bad small', onclick: (ev) => { ev.stopPropagation(); if (!confirm('Unsend this ' + kindWord(m.kind) + '? It disappears for both of you.')) return; S.menu = null; act({ t: 'chat.unsend', id: m.id }); } }, 'Unsend') : null));
+  }
+  const isPinned = (id) => !!(S.room && (S.room.pins || []).some((x) => x.id === id));
+  // pinned bar at the top of the chat: newest pin shows; ▾ opens all of them. Tap one to jump to it.
+  function pinThumb(p) {
+    if (p.kind === 'sticker') return stickerImg(p.text, 'pin-stk');
+    if ((p.kind === 'image' || p.kind === 'gif') && p.mediaId) { const u = mediaUrl(p.mediaId); return u ? h('img', { class: 'pin-thumb', src: u, alt: '' }) : h('span', { class: 'pin-thumb ph' }); }
+    return null;
+  }
+  function pinnedBar(r) {
+    const pins = (r.pins || []).slice().reverse(); if (!pins.length) return null;
+    const who = (p) => (p.slot === r.slot ? r.me : r.partner);
+    const row = (p, main) => h('div', { class: 'pin-row' + (main ? ' main' : ''), style: '--c:' + who(p).color },
+      h('button', { class: 'pin-go grow', 'aria-label': 'Jump to pinned message', onclick: () => { S.pinsOpen = false; jumpTo(p.id); } },
+        h('span', { class: 'pin-ic' }, '📌'), pinThumb(p),
+        h('span', { class: 'pin-txt' }, h('b', null, who(p).name), h('span', null, snippet(p)))),
+      main && pins.length > 1 ? h('button', { class: 'pin-more', 'aria-label': S.pinsOpen ? 'Hide pinned messages' : 'Show all pinned messages', onclick: () => { S.pinsOpen = !S.pinsOpen; render(); } }, pins.length + (S.pinsOpen ? ' ▴' : ' ▾'))
+        : h('button', { class: 'pin-x', 'aria-label': 'Unpin', onclick: () => act({ t: 'chat.pin', id: p.id, on: false }) }, '✕'));
+    return h('div', { class: 'pinned-bar' + (S.pinsOpen ? ' open' : ''), id: 'pinned-bar' },
+      S.pinsOpen ? [h('div', { class: 'pin-head' }, h('b', null, '📌 Pinned (' + pins.length + ')'), h('button', { class: 'pin-more', onclick: () => { S.pinsOpen = false; render(); } }, 'Done')), h('div', { class: 'pin-list' }, pins.map((p) => row(p, false)))] : row(pins[0], true));
   }
   function bubble(r, m) {
     const mine = m.slot === r.slot; const who = mine ? r.me : r.partner;
     if (m.del) return h('div', { class: 'msg' + (mine ? ' me' : ' them'), 'data-mid': String(m.id) }, h('div', { class: 'bubble gone' + (mine ? ' me' : ' them'), style: '--c:' + who.color }, '🚫 ' + (mine ? 'You unsent a message' : who.name + ' unsent a message')));
     const rx = m.rx ? Object.entries(m.rx) : [];
     const open = S.menu === m.id && !m.pending;
-    const tap = (e) => { if (m.pending || e.target.closest('img,button,a,.voice')) return; S.menu = S.menu === m.id ? null : m.id; render(); };
+    const tap = (e) => { if (m.pending || e.target.closest('img.chat-img,button,a,.voice')) return; S.menu = S.menu === m.id ? null : m.id; render(); };
     return h('div', { class: 'msg' + (mine ? ' me' : ' them') + (rx.length ? ' has-rx' : ''), 'data-mid': m.id ? String(m.id) : null },
-      h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : '') + (m.pending ? ' pending' : '') + (open ? ' picked' : '') + (S.flash === m.id ? ' flash' : ''), style: '--c:' + who.color, onclick: tap },
-        h('div', { class: 'meta' }, nameTag(who), ' · ' + fmtChatTime(m.at), mine ? tick(r, m) : null),
+      h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : '') + (m.kind === 'sticker' ? ' stk-b' : '') + (m.pending ? ' pending' : '') + (open ? ' picked' : '') + (S.flash === m.id ? ' flash' : ''), style: '--c:' + who.color, onclick: tap },
+        h('div', { class: 'meta' }, nameTag(who), ' · ' + fmtChatTime(m.at), m.id && isPinned(m.id) ? h('span', { class: 'pinned-mark', title: 'Pinned' }, '📌') : null, mine ? tick(r, m) : null),
         m.re ? quote(r, m.re) : null,
         msgBody(m)),
       rx.length ? h('button', { class: 'rx', 'aria-label': 'Reactions', onclick: () => { S.menu = m.id; render(); } }, rx.length === 2 && rx[0][1] === rx[1][1] ? rx[0][1] + ' 2' : rx.map(([, e]) => e).join(' ')) : null,
@@ -1246,12 +1428,15 @@
         h('button', { class: 'btn primary small', 'aria-label': 'Send voice note', onclick: () => stopVoice(false) }, 'Send 🎤'));
     }
     const rp = S.replyTo;
-    return h('div', { class: 'compose-wrap' }, rp ? h('div', { class: 'reply-bar' },
+    const box = field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); if (!v.trim() !== !draftShown[id]) render(); } });
+    box.onpaste = onPaste;
+    return h('div', { class: 'compose-wrap' }, S.picker && S.picker.for === id ? pickerPanel() : null, rp ? h('div', { class: 'reply-bar' },
       h('div', { class: 'grow' }, h('b', null, '↩ Replying to ' + (rp.slot === r.slot ? 'yourself' : r.partner.name)), h('span', { class: 'muted small' }, rp.text)),
       h('button', { class: 'iconbtn sm', 'aria-label': 'Cancel reply', onclick: () => { S.replyTo = null; render(); } }, '✕')) : null,
       h('div', { class: 'chat-compose' },
       h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, '📷'),
-      field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); if (!v.trim() !== !draftShown[id]) render(); } }),
+      h('button', { class: 'iconbtn att stk-btn' + (S.picker && S.picker.for === id ? ' on' : ''), 'aria-label': 'Stickers and GIFs', disabled: !!S.sending, onclick: () => { S.picker = S.picker && S.picker.for === id ? null : { tab: (S.picker && S.picker.tab) || 'stickers', for: id }; S.menu = null; render(); } }, '😊'),
+      box,
       draft(id) ? h('button', { class: 'btn primary small', onclick: () => sendChat(id), 'aria-label': 'Send' }, 'Send')
         : h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤')));
   }
@@ -1265,7 +1450,7 @@
     };
     if (S.search) return h('div', { class: 'chat-screen' }, chatHead(r), searchPanel(r));
     return h('div', { class: 'chat-screen' },
-      chatHead(r),
+      chatHead(r), pinnedBar(r),
       h('div', { class: 'chat-list', id: 'chat-list', onscroll: (e) => { if (e.target.scrollTop < 64 && !S.chat.jump) loadOlder(); } },
         S.chat.loading && S.chat.hasMore ? h('p', { class: 'muted small center' }, 'Loading earlier messages…') : null,
         S.chat.hasMore && !S.chat.loading ? h('button', { class: 'btn ghost small', style: 'width:auto;margin:0 auto', onclick: loadOlder }, 'Load earlier') : null,
@@ -1309,14 +1494,14 @@
     let body;
     if (s2.loading && !res) body = h('p', { class: 'wait' }, 'Searching…');
     else if (!res) body = h('p', { class: 'muted center small' }, 'Type at least 2 letters to search your messages.');
-    else if (!res.length) body = h('p', { class: 'muted center' }, s2.kind === 'image' ? 'No photos yet 📷' : s2.kind === 'voice' ? 'No voice notes yet 🎤' : 'Nothing found for “' + s2.q.trim() + '”');
+    else if (!res.length) body = h('p', { class: 'muted center' }, s2.kind === 'image' ? 'No photos or GIFs yet 📷' : s2.kind === 'voice' ? 'No voice notes yet 🎤' : 'Nothing found for “' + s2.q.trim() + '”');
     else if (s2.kind === 'image') body = h('div', { class: 'photo-grid' }, res.map((m) => { const u = mediaUrl(m.mediaId); return u ? h('img', { src: u, alt: 'photo from ' + fmtChatTime(m.at), onclick: () => { S.viewer = u; render(); } }) : h('div', { class: 'ph' }, '…'); }));
     else body = h('div', { class: 'stack', style: 'gap:8px' }, res.map((m) => h('div', { class: 'found', style: '--c:' + who(m).color, onclick: (e) => { if (!e.target.closest('button')) jumpTo(m.id); } },
       h('div', { class: 'meta' }, nameTag(who(m)), ' · ' + fmtChatTime(m.at)),
       s2.kind === 'voice' ? msgBody(m) : h('div', null, hilite(m.text, s2.q.trim())))));
     return h('div', { class: 'chat-list search' },
       s2.kind ? null : field('s-q', { placeholder: 'Search messages…', max: 60, enter: 'search', oninput: (v) => { s2.q = v; runSearch(); } }),
-      h('div', { class: 'themes' }, chip(null, '💬 Messages'), chip('image', '📷 Photos'), chip('voice', '🎤 Voice notes')),
+      h('div', { class: 'themes' }, chip(null, '💬 Messages'), chip('image', '📷 Photos & GIFs'), chip('voice', '🎤 Voice notes')),
       res && res.length >= 60 ? h('p', { class: 'muted small center' }, 'Showing the newest 60') : null,
       body);
   }
@@ -1599,7 +1784,7 @@
     if (oldN.nodeType === 3) { if (oldN.nodeValue !== newN.nodeValue) oldN.nodeValue = newN.nodeValue; return; }
     for (const a of [...oldN.attributes]) if (!newN.hasAttribute(a.name)) oldN.removeAttribute(a.name);
     for (const a of [...newN.attributes]) if (oldN.getAttribute(a.name) !== a.value) oldN.setAttribute(a.name, a.value);
-    for (const k of ['onclick', 'oninput', 'onkeydown', 'onscroll']) oldN[k] = newN[k];
+    for (const k of ['onclick', 'oninput', 'onkeydown', 'onscroll', 'onpaste']) oldN[k] = newN[k];
     if (oldN.nodeName === 'INPUT' || oldN.nodeName === 'TEXTAREA') { if (oldN.value !== newN.value) oldN.value = newN.value; return; }
     const oc = [...oldN.childNodes], nc = [...newN.childNodes];
     for (let i = 0; i < nc.length; i++) { if (oc[i]) morph(oc[i], nc[i]); else oldN.appendChild(nc[i]); }
@@ -1613,7 +1798,7 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
+    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt }[v] || home)(r);
   }
   function connBanner() {
     if (!(S.session || S.room)) return null;
