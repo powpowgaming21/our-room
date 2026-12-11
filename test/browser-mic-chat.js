@@ -46,28 +46,49 @@ const ok = (m) => console.log('  ✓ ' + m);
 
   // ---- composer layout ----
   const layout = (p, scope) => p.evaluate((scope) => {
-    const c = document.querySelector(scope + ' .chat-compose'); const kids = [...c.children];
+    const root = document.querySelector(scope + ' .compose-wrap'); const c = root.querySelector('.chat-compose');
     const label = (e) => e.getAttribute('aria-label') || e.tagName;
-    const inp = c.querySelector('.chat-input'); const send = c.querySelector('[aria-label="Send"]');
-    return { order: kids.map(label), last: label(kids[kids.length - 1]), mic: kids.indexOf(c.querySelector('.mic')), input: kids.indexOf(inp),
-      sendDisabled: send ? send.disabled : null, inputW: Math.round(inp.getBoundingClientRect().width), micRight: Math.round(c.querySelector('.mic') ? c.querySelector('.mic').getBoundingClientRect().right : 0),
-      inputLeft: Math.round(inp.getBoundingClientRect().left), overflow: document.documentElement.scrollWidth > window.innerWidth };
+    const wrap = c.querySelector('.input-wrap'); const inp = c.querySelector('.chat-input'); const send = c.querySelector('[aria-label="Send"]');
+    const wb = wrap.getBoundingClientRect(), sb = send.getBoundingClientRect(), ib = inp.getBoundingClientRect();
+    const tools = [...wrap.querySelectorAll('.in-tools button')]; const btns = tools.map((e) => e.getBoundingClientRect());
+    const inBox = (r) => r.left >= wb.left - 1 && r.right <= wb.right + 1 && r.top >= wb.top - 1 && r.bottom <= wb.bottom + 1;
+    return { toolOrder: tools.map(label), outside: [...c.children].length, wrapKids: [...wrap.children].map((e) => e.tagName + '.' + e.className.split(' ')[0]),
+      sendDisabled: send.disabled, boxW: Math.round(wb.width), contW: Math.round(c.getBoundingClientRect().width), boxH: Math.round(wb.height),
+      toolsInside: btns.every(inBox), sendInside: inBox(sb), sendW: Math.round(sb.width), sendH: Math.round(sb.height), sendRadius: getComputedStyle(send).borderRadius,
+      toolsBottomLeft: btns.every((r) => r.bottom > wb.bottom - 12 && r.left < wb.left + 160), sendBottomRight: sb.bottom > wb.bottom - 14 && sb.right > wb.right - 14,
+      micRight: Math.round(Math.max(...btns.map((r) => r.right))), sendLeft: Math.round(sb.left), minBtn: Math.round(Math.min(...btns.map((r) => Math.min(r.width, r.height)))),
+      padBottom: parseFloat(getComputedStyle(inp).paddingBottom), noBg: tools.every((e) => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(e).borderTopWidth === '0px'),
+      svgIcons: tools.every((e) => !!e.querySelector('svg')), overflow: document.documentElement.scrollWidth > window.innerWidth };
   }, scope);
+  const checkLayout = (L, tag) => {
+    assert.deepStrictEqual(L.toolOrder, ['Send a photo', 'Stickers and GIFs', 'Record a voice note'], tag + JSON.stringify(L));
+    assert.strictEqual(L.outside, 1, tag + 'nothing outside the box ' + JSON.stringify(L));
+    assert(L.boxW >= L.contW - 1, tag + 'box spans the full width ' + JSON.stringify(L));
+    assert(L.toolsInside && L.sendInside && L.toolsBottomLeft && L.sendBottomRight, tag + 'icons bottom-left and Send bottom-right, all inside ' + JSON.stringify(L));
+    assert(L.sendW === L.sendH && L.sendW <= 42 && L.sendW >= 34, tag + 'small round Send ' + JSON.stringify(L));
+    assert(L.micRight + 40 < L.sendLeft, tag + 'mic far from Send ' + JSON.stringify(L));
+    assert(L.minBtn >= 36, tag + 'tap size ' + L.minBtn);
+    assert(L.noBg && L.svgIcons, tag + 'plain line icons, no button backgrounds');
+    assert(L.padBottom >= 44, tag + 'text kept clear of the icon row');
+  };
   await go(A, 'chat'); await go(B, 'chat');
   let L = await layout(A, '.chat-screen');
-  assert.deepStrictEqual(L.order, ['Send a photo', 'Stickers and GIFs', 'Record a voice note', 'TEXTAREA', 'Send'], JSON.stringify(L));
-  assert(L.sendDisabled === true); await shot(A, 'mic-1-empty');
-  ok('empty box: 📷 😊 🎤 then text box, Send last on the right and disabled');
+  checkLayout(L, 'full: ');
+  assert(L.sendDisabled === true); await shot(A, 'composer-ref-1-empty');
+  ok('empty box: full-width (' + L.boxW + 'px), ' + L.boxH + 'px tall, line icons bottom-left inside, small round Send bottom-right inside, disabled');
   // tapping the right-hand spot with an empty box must not start recording
   await click(A, '.chat-screen [aria-label="Send"]'); await sleep(300);
   assert(!(await A.$('.chat-compose.rec'))); ok('tapping the disabled Send does nothing (no recording)');
   await A.type('#c-text', 'hi babe, miss you 💕'); await sleep(200);
   L = await layout(A, '.chat-screen');
-  assert.strictEqual(L.last, 'Send'); assert(L.sendDisabled === false && L.mic < L.input); await shot(A, 'mic-2-typing');
+  checkLayout(L, 'typing: '); assert(L.sendDisabled === false); await shot(A, 'composer-ref-2-typing');
   ok('while typing: same layout, Send enabled');
   await click(A, '.chat-screen [aria-label="Send"]'); await waitText(B, 'hi babe, miss you');
-  L = await layout(A, '.chat-screen'); assert.strictEqual(L.last, 'Send'); assert(L.sendDisabled === true); assert(!(await A.$('.chat-compose.rec')));
+  L = await layout(A, '.chat-screen'); checkLayout(L, 'sent: '); assert(L.sendDisabled === true); assert(!(await A.$('.chat-compose.rec')));
   ok('after sending: right button is still Send (disabled), nothing recorded');
+  { const h0 = (await layout(A, '.chat-screen')).boxH; await A.evaluate(() => { const t = document.querySelector('#c-text'); t.value = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n'); t.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(250);
+    const L2 = await layout(A, '.chat-screen'); assert(L2.boxH > h0 && L2.boxH <= 200, 'grows with text: ' + h0 + ' -> ' + L2.boxH); checkLayout(L2, 'grown: '); await shot(A, 'composer-ref-3-multiline'); ok('box grows as you type (' + h0 + 'px → ' + L2.boxH + 'px) and keeps icons/Send inside');
+    await A.evaluate(() => { const t = document.querySelector('#c-text'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(200); }
   await A.type('#c-text', '   '); await sleep(150); L = await layout(A, '.chat-screen'); assert(L.sendDisabled === true); ok('spaces only → Send stays disabled');
   await A.evaluate(() => { const t = document.querySelector('#c-text'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(150);
 
@@ -75,14 +96,14 @@ const ok = (m) => console.log('  ✓ ' + m);
   for (const w of [360, 320]) {
     await A.setViewport({ width: w, height: 740, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); await sleep(200);
     const N = await layout(A, '.chat-screen');
-    assert(!N.overflow && N.inputW >= 90, w + 'px: ' + JSON.stringify(N)); ok(w + 'px wide phone: no overflow, text box ' + N.inputW + 'px wide');
-    if (w === 320) await shot(A, 'mic-3-narrow-320');
+    checkLayout(N, w + 'px: '); assert(!N.overflow, w + 'px: ' + JSON.stringify(N)); ok(w + 'px wide phone: no overflow, box ' + N.boxW + 'px wide');
+    if (w === 320) await shot(A, 'composer-ref-3-narrow-320');
   }
   await A.setViewport({ width: 390, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); await sleep(200);
 
   // voice note from the left mic + recording bar
   await click(A, '.chat-screen [aria-label="Record a voice note"]'); await waitText(A, 'Recording'); await sleep(1800);
-  assert(await A.$('[aria-label="Cancel recording"]') && await A.$('[aria-label="Send voice note"]')); await shot(A, 'mic-4-recording');
+  assert(await A.$('[aria-label="Cancel recording"]') && await A.$('[aria-label="Send voice note"]')); await shot(A, 'composer-ref-4-recording');
   await click(A, '[aria-label="Cancel recording"]'); await sleep(400); assert(!(await A.$('.chat-compose.rec'))); ok('recording bar cancel works');
   await click(A, '.chat-screen [aria-label="Record a voice note"]'); await waitText(A, 'Recording'); await sleep(2200);
   await click(A, '[aria-label="Send voice note"]');
@@ -91,10 +112,10 @@ const ok = (m) => console.log('  ✓ ' + m);
   // ---- mini chat in a game ----
   await go(A, 'games'); await clickText(A, 'Tic', '.tile').catch(async () => { await A.evaluate(() => document.querySelector('.tile').click()); }); await sleep(400);
   await click(A, '.mini-fab'); await A.waitForSelector('#m-text');
-  let M = await layout(A, '.mini-chat'); assert.deepStrictEqual(M.order, ['Send a photo', 'Stickers and GIFs', 'Record a voice note', 'TEXTAREA', 'Send'], JSON.stringify(M)); assert(M.sendDisabled === true);
-  await shot(A, 'mic-5-mini-empty');
-  await A.type('#m-text', 'your move 😏'); await sleep(200); M = await layout(A, '.mini-chat'); assert(M.sendDisabled === false && M.last === 'Send');
-  await shot(A, 'mic-6-mini-typing'); ok('mini chat in a game: same layout, Send disabled when empty and enabled when typing');
+  let M = await layout(A, '.mini-chat'); checkLayout(M, 'mini: '); assert(M.sendDisabled === true);
+  await shot(A, 'composer-ref-5-mini-empty');
+  await A.type('#m-text', 'your move 😏'); await sleep(200); M = await layout(A, '.mini-chat'); assert(M.sendDisabled === false);
+  await shot(A, 'composer-ref-6-mini-typing'); ok('mini chat in a game: same layout, Send disabled when empty and enabled when typing');
   await click(A, '.mini-chat [aria-label="Send"]'); await waitText(B, 'your move'); ok('mini chat Send works');
   await click(A, '.mini-chat [aria-label="Record a voice note"]'); await waitText(A, 'Recording'); await sleep(1500); await click(A, '[aria-label="Send voice note"]'); await sleep(800); ok('mini chat mic records');
   await click(A, '[aria-label="Close chat"]');

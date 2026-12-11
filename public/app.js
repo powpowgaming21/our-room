@@ -1436,6 +1436,15 @@
     S.chat.loading = true; tx({ t: 'chat.load', before: S.chat.messages[0].id });
   }
   const draftShown = {};
+  // simple line icons for the composer (stroke follows the text colour, so they stay on-theme)
+  const ICONS = {
+    camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.8h4a1.5 1.5 0 0 1 1.2.6L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.4" r="3.4"/>',
+    smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 14a4.2 4.2 0 0 0 7.4 0"/><path d="M9.2 9.6h.01M14.8 9.6h.01" stroke-width="2.6"/>',
+    mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.8M9 20.8h6"/>',
+    send: '<path d="M12 19V5.5M6.2 11.3 12 5.5l5.8 5.8" stroke-width="2.4"/>',
+  };
+  function icon(n) { const e = document.createElement('span'); e.className = 'ico'; e.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[n] + '</svg>'; return e; }
+  function growBox(el) { if (!el || el.tagName !== 'TEXTAREA') return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 190) + 'px'; }
   function composer(r, id) {
     draftShown[id] = !!draft(id);
     if (REC.rec) {
@@ -1446,17 +1455,20 @@
         h('button', { class: 'btn primary small', 'aria-label': 'Send voice note', onclick: () => stopVoice(false) }, 'Send 🎤'));
     }
     const rp = S.replyTo;
-    const box = field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); if (!v.trim() !== !draftShown[id]) render(); } });
+    const box = field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); growBox($(id)); if (!v.trim() !== !draftShown[id]) render(); } });
     box.onpaste = onPaste;
-    return h('div', { class: 'compose-wrap' }, S.picker && S.picker.for === id ? pickerPanel() : null, rp ? h('div', { class: 'reply-bar' },
+    const out = h('div', { class: 'compose-wrap' }, S.picker && S.picker.for === id ? pickerPanel() : null, rp ? h('div', { class: 'reply-bar' },
       h('div', { class: 'grow' }, h('b', null, '↩ Replying to ' + (rp.slot === r.slot ? 'yourself' : r.partner.name)), h('span', { class: 'muted small' }, rp.text)),
       h('button', { class: 'iconbtn sm', 'aria-label': 'Cancel reply', onclick: () => { S.replyTo = null; render(); } }, '✕')) : null,
       h('div', { class: 'chat-compose' },
-      h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, '📷'),
-      h('button', { class: 'iconbtn att stk-btn' + (S.picker && S.picker.for === id ? ' on' : ''), 'aria-label': 'Stickers and GIFs', disabled: !!S.sending, onclick: () => { S.picker = S.picker && S.picker.for === id ? null : { tab: (S.picker && S.picker.tab) || 'stickers', for: id }; S.menu = null; render(); } }, '😊'),
-      h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤'),
-      box,
-      h('button', { class: 'btn primary small send', onclick: () => sendChat(id), 'aria-label': 'Send', disabled: !draft(id) || !!S.sending }, 'Send')));
+        h('div', { class: 'input-wrap' }, box,
+          h('div', { class: 'in-tools', role: 'toolbar', 'aria-label': 'Attach' },
+            h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, icon('camera')),
+            h('button', { class: 'iconbtn att stk-btn' + (S.picker && S.picker.for === id ? ' on' : ''), 'aria-label': 'Stickers and GIFs', disabled: !!S.sending, onclick: () => { S.picker = S.picker && S.picker.for === id ? null : { tab: (S.picker && S.picker.tab) || 'stickers', for: id }; S.menu = null; render(); } }, icon('smile')),
+            h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, icon('mic'))),
+          h('button', { class: 'send rnd', onclick: () => sendChat(id), 'aria-label': 'Send', disabled: !draft(id) || !!S.sending }, icon('send'), h('span', { class: 'sr' }, 'Send')))));
+    requestAnimationFrame(() => growBox($(id)));
+    return out;
   }
   const typingLine = (p) => S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null;
   function chat(r) {

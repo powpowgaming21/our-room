@@ -44,7 +44,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   await B.goto(`${base}/?join=${code}`); await sleep(400);
   await B.type('#w-name', 'Kit'); await clickText(B, '🌸'); await clickText(B, 'Join room');
   await waitText(A, 'Marc & Kit'); ok('both phones in the room');
-  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v10')); ok('serves cache v10');
+  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v11')); ok('serves cache v10');
 
   // ---- stickers ----
   await go(A, 'chat'); await go(B, 'chat');
