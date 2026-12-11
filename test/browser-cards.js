@@ -43,7 +43,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   await B.goto(`${base}/?join=${code}`); await sleep(400);
   await B.type('#w-name', 'Kit'); await clickText(B, '🌸'); await clickText(B, 'Join room');
   await waitText(A, 'Marc & Kit'); ok('both phones in the room');
-  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v11') && sw.includes('/animals.js')); ok('serves cache v10 with animals.js');
+  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v12') && sw.includes('/animals.js')); ok('serves cache v12 with animals.js');
   const st = app.rooms()[code];
 
   // ---- home level card ----
@@ -59,13 +59,16 @@ const ok = (m) => console.log('  ✓ ' + m);
   // ---- album + reveal ----
   await clickText(A, 'Card album'); await waitText(A, 'Our card album'); await waitText(A, '3 card packs to open');
   assert.strictEqual(await A.evaluate(() => document.querySelectorAll('.album .acard.locked').length), 36); await shot(A, 'cards-2-album-empty'); ok('empty album: 36 locked silhouettes');
-  await clickText(A, 'Open a pack'); await sleep(350); await shot(A, 'cards-3-reveal-pack');
-  await waitFor(A, () => !!document.querySelector('#cards-pop .acard'), 'reveal'); await sleep(2200);
+  // freeze the reveal animation at fixed moments so the screenshots are repeatable: foil pack shaking, then the card turning over
+  const freezeAt = async (p, ms) => p.evaluate((ms) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms);
+  const resume = async (p) => p.evaluate(() => document.getAnimations().forEach((a) => a.play()));
+  await clickText(A, 'Open a pack'); await waitFor(A, () => !!document.querySelector('#cards-pop .acard'), 'reveal');
+  await freezeAt(A, 450); await shot(A, 'cards-3-reveal-pack'); await freezeAt(A, 1300); await shot(A, 'cards-3b-reveal-flip'); await resume(A); await sleep(2300);
   await shot(A, 'cards-4-reveal'); const t1 = await text(A); assert(/New friend/.test(t1)); ok('pack opens with a reveal: ' + t1.match(/New friend: ([^!]+)/)[1]);
   await clickText(A, 'Later'); await waitFor(A, () => !document.getElementById('cards-pop'), 'reveal closed');
   // forced legendary
   K.rollRarity = ((orig) => { const f = () => 'legendary'; f.orig = orig; return f; })(K.rollRarity);
-  await clickText(A, 'Open a pack'); await waitFor(A, () => !!document.querySelector('#cards-pop.rv-legendary'), 'legendary reveal'); await sleep(2300);
+  await clickText(A, 'Open a pack'); await waitFor(A, () => !!document.querySelector('#cards-pop.rv-legendary'), 'legendary reveal'); await freezeAt(A, 1250); await shot(A, 'cards-5b-reveal-legendary-flip'); await resume(A); await sleep(2300);
   await shot(A, 'cards-5-reveal-legendary'); ok('legendary reveal with gold rays');
   K.rollRarity = K.rollRarity.orig;
   await clickText(A, 'Open another'); await waitFor(A, () => !!document.querySelector('#cards-pop .acard'), 'third'); await sleep(2200); await clickText(A, 'Yay'); 

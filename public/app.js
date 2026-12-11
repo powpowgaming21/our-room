@@ -1562,18 +1562,30 @@
   const AN = window.OurRoomAnimals || { ANIMALS: [], BY_ID: {}, RARITIES: [], draw: () => '' };
   const RNAME = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
   function svgEl(html) { const d = document.createElement('div'); d.className = 'art'; d.innerHTML = html; return d; }
+  const CARD_TPL = {};
+  function tiltCard(c) {
+    const move = (e) => {
+      const r = c.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      c.style.setProperty('--mx', (x * 100).toFixed(0) + '%'); c.style.setProperty('--my', (y * 100).toFixed(0) + '%');
+      c.style.transform = 'perspective(700px) rotateY(' + ((x - 0.5) * 16).toFixed(1) + 'deg) rotateX(' + ((0.5 - y) * 12).toFixed(1) + 'deg)'; c.classList.add('tilt');
+    };
+    const end = () => { c.style.transform = ''; c.classList.remove('tilt'); };
+    c.addEventListener('pointermove', move); c.addEventListener('pointerleave', end); c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  }
   function animalCard(id, o) {
     const a = AN.BY_ID[id]; o = o || {};
     const has = !!o.show;
-    return h(o.tag || 'div', { class: 'acard r-' + a.r + (has ? '' : ' locked') + (o.big ? ' big' : ''), onclick: o.onclick || null, 'data-card': id, 'aria-label': has ? a.name + ', ' + RNAME[a.r] : 'Locked ' + RNAME[a.r] + ' card' },
-      h('div', { class: 'acard-in' },
-        h('span', { class: 'rar' }, RNAME[a.r]),
-        svgEl(AN.draw(id, { silhouette: !has })),
-        h('b', { class: 'an' }, has ? a.name : '???'),
-        o.big && has ? h('span', { class: 'aline' }, a.line) : null,
-        o.count > 1 ? h('span', { class: 'cnt' }, '×' + o.count) : null,
-        o.who ? h('span', { class: 'who2' }, o.who) : null));
+    const c = h(o.tag || 'div', { class: 'acard r-' + a.r + (has ? '' : ' locked') + (o.big ? ' big' : ''), onclick: o.onclick || null, 'data-card': id, 'aria-label': has ? a.name + ', ' + RNAME[a.r] : 'Locked ' + RNAME[a.r] + ' card' });
+    const tk = id + (has ? '+' : '-') + (o.big ? 'B' : ''); // each card's markup is parsed once, then copied (cheaper on a phone)
+    if (!CARD_TPL[tk]) { const t = document.createElement('template'); t.innerHTML = AN.cardInner(id, { show: has, big: !!o.big }); CARD_TPL[tk] = t; }
+    c.appendChild(CARD_TPL[tk].content.cloneNode(true));
+    const inn = c.firstChild;
+    if (o.count > 1) inn.appendChild(h('span', { class: 'cnt' }, '×' + o.count));
+    if (o.who) inn.appendChild(h('span', { class: 'who2' }, o.who));
+    if (o.big && has) tiltCard(c);
+    return c;
   }
+  const PACK_SVG = '<svg viewBox="0 0 120 160" width="120" height="160" aria-hidden="true"><defs><linearGradient id="pk1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb3d9"/><stop offset=".5" stop-color="#b79cff"/><stop offset="1" stop-color="#7fb5ff"/></linearGradient></defs><path d="M14 14 L22 8 L30 14 L38 8 L46 14 L54 8 L62 14 L70 8 L78 14 L86 8 L94 14 L102 8 L106 14 L106 146 L98 152 L90 146 L82 152 L74 146 L66 152 L58 146 L50 152 L42 146 L34 152 L26 146 L18 152 L14 146 Z" fill="url(#pk1)" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M20 20 L100 20 L100 140 L20 140 Z" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.5" stroke-dasharray="3 4"/><path d="M60 112 C40 98 44 76 54 77 C58 77.5 60 81 60 83 C60 81 62 77.5 66 77 C76 76 80 98 60 112 Z" fill="#fff" opacity=".95"/><path d="M60 34 l4 9 10 1-7.5 6.5 2.5 10-9-5.5-9 5.5 2.5-10L46 44l10-1z" fill="#fff6c8"/><path d="M24 24 L52 140" stroke="rgba(255,255,255,.35)" stroke-width="10"/></svg>';
   function levelCard(r) {
     const L = r.lvl; if (!L) return null; const c = r.cards;
     const pct = Math.max(3, Math.round((L.into / L.need) * 100));
@@ -1657,9 +1669,11 @@
       const done = () => { S.reveal = null; render(); };
       fresh = h('div', { id: 'cards-pop', class: 'reveal-bg rv-' + g.r, onclick: (e) => { if (e.target.id === 'cards-pop') done(); } },
         h('div', { class: 'reveal' },
-          h('div', { class: 'rays' }),
-          h('div', { class: 'pack' }, '🎁'),
-          h('div', { class: 'flip' }, animalCard(g.id, { show: true, big: true })),
+          h('div', { class: 'rays' }), h('div', { class: 'glow' }),
+          (() => { const d = h('div', { class: 'pack' }); d.innerHTML = PACK_SVG; return d; })(),
+          h('div', { class: 'burst' }), h('div', { class: 'ring' }),
+          h('div', { class: 'sparks' }, Array.from({ length: { common: 6, rare: 10, epic: 14, legendary: 22 }[g.r] || 6 }, (_, i) => h('i', { style: '--a:' + Math.round((360 / ({ common: 6, rare: 10, epic: 14, legendary: 22 }[g.r] || 6)) * i + (i % 2 ? 9 : 0)) + 'deg;--d:' + (110 + (i * 37) % 70) + 'px;--s:' + (4 + (i * 5) % 5) + 'px' }))),
+          h('div', { class: 'flip' }, h('div', { class: 'flip-in' }, animalCard(g.id, { show: true, big: true }), h('div', { class: 'cback' }, h('span', null, '♥')))),
           h('div', { class: 'rv-text' },
             h('div', { class: 'rv-r r-' + g.r }, RNAME[g.r] + (g.r === 'legendary' ? ' ✨' : '')),
             h('b', null, g.isNew ? 'New friend: ' + a.name + '!' : a.name + ' again (×' + g.count + ')'),
