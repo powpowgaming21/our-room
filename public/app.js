@@ -41,7 +41,7 @@
   };
   // last known room + recent chat, so the app paints instantly while the free server wakes up
   { const c = ls.get('roomCache', null); if (S.session && c && c.code === S.session.code) { S.room = c; S.stale = true; }
-    const cc = ls.get('chatCache', null); if (S.session && cc && cc.code === S.session.code && Array.isArray(cc.messages)) S.chat.messages = cc.messages; }
+    const cc = ls.get('chatCache', null); if (S.session && cc && cc.code === S.session.code && Array.isArray(cc.messages)) S.chat.messages = sortChat(cc.messages); }
   let cacheT = null;
   function saveCaches() {
     clearTimeout(cacheT);
@@ -59,9 +59,22 @@
   const view = () => { const v = location.hash.slice(1); return VIEWS.includes(v) ? v : 'home'; };
   const emptyChat = () => ({ messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false });
   const lastId = () => { const m = S.chat.messages; for (let i = m.length - 1; i >= 0; i--) if (m[i].id) return m[i].id; return 0; };
+  // chat stays in id order (pending "sending…" bubbles last); a reload of the newest page must never
+  // put already-loaded older messages after the newest ones
+  function sortChat(list) {
+    const ids = new Set(), out = [], pend = [];
+    for (const x of list || []) { if (!x) continue; if (x.id) { if (!ids.has(x.id)) { ids.add(x.id); out.push(x); } } else if (x.pending) pend.push(x); }
+    out.sort((a, b) => a.id - b.id);
+    return out.concat(pend);
+  }
+  function mergeChat(live, page) {
+    const fresh = new Map(page.filter((x) => x && x.id).map((x) => [x.id, x]));
+    const kept = live.filter((x) => !(x && x.id && fresh.has(x.id))); // the server copy wins (reactions, unsend)
+    return sortChat([...page, ...kept]);
+  }
   function enterChat() {
     if (!S.chat) S.chat = emptyChat();
-    if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
+    if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; if (!chatListEl()) S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
     tx({ t: 'chat.seen', upTo: lastId() });
   }
   function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); S.menu = null; S.search = null; S.picker = null; S.pinsOpen = false; }
@@ -144,22 +157,20 @@
       if (first) flushOutbox();
       syncPush(); saveCaches(); render(); checkHearts();
     } else if (m.t === 'chat') {
-      if (m.prepend) {
-        const ids = new Set(S.chat.messages.map((x) => x.id));
-        S.chat.messages = [...m.messages.filter((x) => !ids.has(x.id)), ...S.chat.messages];
-        S.chat.prepend = true;
-      } else {
-        const live = S.chat.messages; const ids = new Set(m.messages.map((x) => x.id));
-        S.chat.messages = [...m.messages, ...live.filter((x) => !ids.has(x.id))];
-      }
-      S.chat.messages = S.chat.messages.filter((x) => !x.pending || S.outbox.some((o) => o.cid === x.cid));
-      S.chat.hasMore = m.hasMore; S.chat.loaded = true; S.chat.loading = false;
+      const live = S.chat.messages;
+      // a reload of the newest page (reconnect, resume, server waking) while older pages are already loaded:
+      // those older messages stay above it, and "has more" keeps describing what is above the oldest loaded one
+      const reloadedNewest = !m.prepend && m.messages.length && live.some((x) => x.id && x.id < m.messages[0].id);
+      const wasHasMore = S.chat.hasMore;
+      if (m.prepend) S.chat.prepend = true;
+      S.chat.messages = mergeChat(live.filter((x) => !x.pending || S.outbox.some((o) => o.cid === x.cid)), m.messages);
+      S.chat.hasMore = reloadedNewest ? wasHasMore : m.hasMore; S.chat.loaded = true; S.chat.loading = false;
       if (S.chat.jump) continueJump();
       if (view() === 'chat' || S.mini) tx({ t: 'chat.seen', upTo: lastId() });
       saveCaches(); render();
     } else if (m.t === 'chat.msg') {
       if (m.message.cid) { S.outbox = S.outbox.filter((o) => o.cid !== m.message.cid); ls.set('outbox', S.outbox); S.chat.messages = S.chat.messages.filter((x) => x.cid !== m.message.cid || !x.pending); }
-      if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages.push(m.message);
+      if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages = sortChat([...S.chat.messages, m.message]);
       if ((view() === 'chat' || S.mini) && document.visibilityState === 'visible') { tx({ t: 'chat.seen', upTo: m.message.id }); S.chat.stickBottom = true; }
       saveCaches(); render();
     } else if (m.t === 'chat.upd') {
@@ -1443,9 +1454,9 @@
       h('div', { class: 'chat-compose' },
       h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, '📷'),
       h('button', { class: 'iconbtn att stk-btn' + (S.picker && S.picker.for === id ? ' on' : ''), 'aria-label': 'Stickers and GIFs', disabled: !!S.sending, onclick: () => { S.picker = S.picker && S.picker.for === id ? null : { tab: (S.picker && S.picker.tab) || 'stickers', for: id }; S.menu = null; render(); } }, '😊'),
+      h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤'),
       box,
-      draft(id) ? h('button', { class: 'btn primary small', onclick: () => sendChat(id), 'aria-label': 'Send' }, 'Send')
-        : h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤')));
+      h('button', { class: 'btn primary small send', onclick: () => sendChat(id), 'aria-label': 'Send', disabled: !draft(id) || !!S.sending }, 'Send')));
   }
   const typingLine = (p) => S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null;
   function chat(r) {
@@ -1952,15 +1963,29 @@
       h('span', { class: 'muted small' }, 'Tap to open chat'));
     if (pop) morph(pop, fresh); else document.body.appendChild(fresh);
   }
+  // which message is at the top of a chat list, and where, so a re-render can keep it in place
+  const chatListEl = () => $('chat-list') || $('mini-list');
+  function chatAnchor(list) {
+    const top = list.getBoundingClientRect().top;
+    for (const el of list.querySelectorAll('[data-mid]')) { const r = el.getBoundingClientRect(); if (r.bottom > top + 1) return { id: el.getAttribute('data-mid'), off: r.top - top }; }
+    return null;
+  }
+  function keepAnchor(list, a) {
+    const el = list.querySelector('[data-mid="' + a.id + '"]'); if (!el) return false;
+    const d = el.getBoundingClientRect().top - list.getBoundingClientRect().top - a.off;
+    if (Math.abs(d) > 0.5) list.scrollTop += d;
+    return true;
+  }
   function render() {
     const app = $('app');
     const list = $('chat-list');
-    const was = list ? { top: list.scrollTop, h: list.scrollHeight, bottom: list.scrollHeight - list.scrollTop - list.clientHeight < 80 } : null;
+    const was = list ? { top: list.scrollTop, h: list.scrollHeight, bottom: list.scrollHeight - list.scrollTop - list.clientHeight < 80, anchor: chatAnchor(list) } : null;
     const prepend = !!(S.chat && S.chat.prepend);
     const key = (S.session ? 's' : 'n') + (S.room ? 'r' + (S.room.partner ? 'p' : 'w') : '') + view() + (S.resuming ? 'x' : '') + (S.sheet || '');
     const live = S.room && S.room.partner && S.session;
     const mini = $('mini-list');
     const miniWas = mini ? mini.scrollHeight - mini.scrollTop - mini.clientHeight < 80 : true;
+    const miniAnchor = mini && !miniWas ? chatAnchor(mini) : null;
     const wrap = h('div', null, connBanner(), S.update ? h('button', { class: 'update-pill', onclick: () => location.reload() }, '✨ New version ready. Tap to refresh') : null, screen(),
       live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
@@ -1969,12 +1994,13 @@
     document.body.classList.toggle('minichat', !!(S.mini && live && MINI_VIEWS().includes(view())));
     const mini2 = $('mini-list');
     if (mini2 && (miniWas || S.chat.stickBottom)) mini2.scrollTop = mini2.scrollHeight;
+    else if (mini2 && miniAnchor) keepAnchor(mini2, miniAnchor);
     document.body.classList.toggle('chatting', view() === 'chat' && !!(S.room && S.room.partner) && !S.sheet);
     const list2 = $('chat-list');
     if (list2 && view() === 'chat' && S.chat) {
       if (prepend && was) list2.scrollTop = list2.scrollHeight - was.h + was.top;
       else if (S.chat.stickBottom || !was || was.bottom) list2.scrollTop = list2.scrollHeight;
-      else list2.scrollTop = was.top;
+      else if (!(was.anchor && keepAnchor(list2, was.anchor))) list2.scrollTop = was.top;
       S.chat.prepend = false; S.chat.stickBottom = false;
     }
     afterRender();

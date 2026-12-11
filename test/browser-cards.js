@@ -43,7 +43,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   await B.goto(`${base}/?join=${code}`); await sleep(400);
   await B.type('#w-name', 'Kit'); await clickText(B, '🌸'); await clickText(B, 'Join room');
   await waitText(A, 'Marc & Kit'); ok('both phones in the room');
-  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v9') && sw.includes('/animals.js')); ok('serves cache v9 with animals.js');
+  const sw = await A.evaluate(async () => { const r = await fetch('/sw.js'); return r.text(); }); assert(sw.includes('our-room-v10') && sw.includes('/animals.js')); ok('serves cache v10 with animals.js');
   const st = app.rooms()[code];
 
   // ---- home level card ----

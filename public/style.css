@@ -655,3 +655,18 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 @keyframes raysIn{to{opacity:1}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .levelup .q{font-size:26px}
+
+/* composer: mic sits on the left with photo/stickers; Send always stays on the right (dimmed until there's text) */
+.chat-compose .btn.send:disabled{opacity:.35}
+@media (max-width:420px){
+  .chat-compose{gap:6px}
+  .chat-compose .iconbtn.att{width:44px;height:44px;font-size:20px;border-radius:14px}
+  .chat-compose .btn.small{padding:0 13px;min-height:44px}
+  .chat-compose .chat-input, textarea.chat-input{padding-left:12px;padding-right:12px}
+}
+@media (max-width:350px){
+  .chat-compose{gap:4px}
+  .chat-compose .iconbtn.att{width:40px;height:40px;font-size:19px}
+  .chat-compose .btn.small{padding:0 10px;font-size:14px}
+  .chat-compose .chat-input, textarea.chat-input{padding-left:9px;padding-right:9px}
+}

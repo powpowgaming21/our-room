@@ -53,7 +53,7 @@ const gif = (n) => Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(n - 6, 7)]
   console.log('Stickers');
   for (const k of STICKERS) assert(fs.existsSync(path.join(__dirname, '..', 'public', 'stickers', k + '.svg')), k);
   ok('all ' + STICKERS.length + ' sticker files exist');
-  const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'); assert(sw.includes("'our-room-v9'")); ok('service worker cache is v8');
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'); assert(sw.includes("'our-room-v10'")); ok('service worker cache is v10');
   let r = await req(port, 'GET', '/stickers/hug.svg'); assert(r.status === 200 && r.headers['content-type'] === 'image/svg+xml'); ok('sticker files are served as SVG');
   await A.send({ t: 'chat.send', sticker: 'hug' });
   assert(B.last().kind === 'sticker' && B.last().text === 'hug' && B.last().mediaId === undefined); ok('a sticker reaches your person (no file upload needed)');
