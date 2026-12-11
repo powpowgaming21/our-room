@@ -577,3 +577,81 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .stk{background:rgba(255,255,255,.04)}
 .pin-more,.pin-x{font-size:14px;font-weight:800;color:var(--muted)}
 .pin-txt span{color:var(--text)}
+
+/* ---------- couple level + cute animal cards ---------- */
+.lvl-card{display:flex;align-items:center;gap:14px;width:100%;text-align:left;padding:14px 16px;border-radius:22px;background:linear-gradient(135deg,rgba(183,156,255,.2),rgba(255,143,199,.16));border:1px solid rgba(183,156,255,.38);position:relative}
+.lvl-card .grow{display:flex;flex-direction:column;gap:5px;min-width:0}
+.lvl-card .badge{position:static}
+.lvl-badge{flex:none;width:54px;height:54px;border-radius:18px;display:grid;place-content:center;text-align:center;font-weight:900;font-size:24px;line-height:1;color:#2a0f14;background:linear-gradient(160deg,#ffe08a,#ffb36b);box-shadow:0 4px 14px rgba(255,179,107,.35),inset 0 -3px 0 rgba(0,0,0,.12)}
+.lvl-badge small{font-size:10px;letter-spacing:.08em;opacity:.75}
+.lvl-badge.huge{width:110px;height:110px;border-radius:32px;font-size:54px;margin:0 auto;animation:lvlPop .7s cubic-bezier(.2,1.6,.4,1)}
+.lvl-badge.huge small{font-size:13px}
+@keyframes lvlPop{from{transform:scale(.2) rotate(-20deg)}to{transform:none}}
+.bar{display:block;height:9px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#ff8fc7,#ffc27a);transition:width .6s}
+.pack-card .row{display:flex;gap:14px;align-items:center}
+.pack-card .grow{display:flex;flex-direction:column;gap:5px}
+.pack-ico{font-size:44px;line-height:1}
+.pack-ico.shake{animation:wobble 1.8s infinite}
+@keyframes wobble{0%,70%,100%{transform:none}75%{transform:rotate(-12deg)}80%{transform:rotate(10deg)}85%{transform:rotate(-8deg)}90%{transform:rotate(5deg)}}
+.album-head{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px}
+.album-head .ah{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.album-head .ah b{font-size:20px}
+.album-head .ah .face{width:26px;height:26px;font-size:20px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:8px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-weight:700;font-size:14px;color:var(--muted)}
+.chip.on{background:var(--accent);color:#2a0f14;border-color:transparent}
+.album{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.acard{--f1:#e9dcd2;--f2:#c9b8ad;--bgc:#fff6ee;position:relative;border-radius:16px;padding:4px;background:linear-gradient(150deg,var(--f1),var(--f2));border:none;color:#3a2a30;display:block;width:100%;text-align:center}
+.acard-in{position:relative;border-radius:12px;background:radial-gradient(circle at 50% 38%,#fff 0%,var(--bgc) 70%);padding:18px 4px 7px;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:100%}
+.acard .art{width:100%;aspect-ratio:120/132;display:block}
+.acard .art svg{width:100%;height:100%;display:block}
+.acard .an{font-size:12.5px;line-height:1.15}
+.acard .rar{position:absolute;top:5px;left:6px;font-size:9px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border-radius:99px;background:var(--f2);color:#fff}
+.acard .cnt{position:absolute;top:4px;right:5px;font-size:11px;font-weight:900;background:#3a2a30;color:#fff;border-radius:99px;padding:2px 6px}
+.acard .who2{position:absolute;bottom:22px;right:5px;display:flex}
+.acard .who2 .face{width:20px;height:20px;font-size:14px;border-radius:50%;border:2px solid #fff;background:#fff;margin-left:-6px}
+.acard.r-rare{--f1:#9fd0ff;--f2:#4f8fe8;--bgc:#eef6ff}
+.acard.r-epic{--f1:#e2b8ff;--f2:#9a5fe8;--bgc:#f6eeff;box-shadow:0 0 14px rgba(170,110,255,.45)}
+.acard.r-legendary{--f1:#ffe9a0;--f2:#f0a830;--bgc:#fff8e0;background:linear-gradient(120deg,#ffe08a,#ff9bd2,#9fd0ff,#b9f5c8,#ffe08a);background-size:300% 300%;animation:holo 4s linear infinite;box-shadow:0 0 18px rgba(255,200,80,.6)}
+.acard.r-legendary .acard-in::after{content:'';position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.75) 50%,transparent 60%);animation:shine 3.2s ease-in-out infinite;pointer-events:none}
+.acard.r-epic .acard-in::after{content:'';position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 42%,rgba(255,255,255,.45) 50%,transparent 58%);animation:shine 4.5s ease-in-out infinite;pointer-events:none}
+@keyframes holo{to{background-position:300% 0}}
+@keyframes shine{0%{transform:translateX(-60%)}60%,100%{transform:translateX(60%)}}
+.acard.locked{background:linear-gradient(150deg,#4a3a42,#33262d);box-shadow:none;animation:none}
+.acard.locked .acard-in{background:#281c22}
+.acard.locked .acard-in::after{display:none}
+.acard.locked .art svg{color:rgba(255,255,255,.13)}
+.acard.locked .an{color:var(--muted)}
+.acard.locked .rar{background:rgba(255,255,255,.12);color:var(--muted)}
+.acard.big{width:220px;margin:0 auto}
+.acard.big .an{font-size:20px}
+.acard.big .rar{font-size:11px;top:8px;left:9px}
+.acard.big .aline{font-size:13px;color:#6d5a60;padding:0 8px 6px;font-style:italic}
+.card-info .acard.big{width:200px}
+.odds{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.odd{display:flex;flex-direction:column;align-items:center;border-radius:12px;padding:8px 2px;font-size:12px;font-weight:700;background:rgba(255,255,255,.06)}
+.odd b{font-size:16px}
+.odd.r-common{color:#e9dcd2}.odd.r-rare{color:#9fd0ff}.odd.r-epic{color:#e2b8ff}.odd.r-legendary{color:#ffe08a}
+/* reveal */
+.reveal-bg{position:fixed;inset:0;z-index:60;background:rgba(14,8,12,.82);display:grid;place-items:center;padding:20px;overflow:hidden}
+.reveal{position:relative;width:min(100%,360px);display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.reveal .pack{position:absolute;top:120px;font-size:110px;line-height:1;animation:packShake 1s ease-in forwards;z-index:3}
+@keyframes packShake{0%{transform:scale(.6)}20%{transform:scale(1)}30%{transform:rotate(-10deg)}40%{transform:rotate(10deg)}50%{transform:rotate(-14deg)}60%{transform:rotate(14deg)}75%{transform:rotate(-6deg) scale(1.05)}90%{transform:scale(1.4);opacity:1;filter:brightness(1.6)}100%{transform:scale(2.2);opacity:0}}
+.reveal .flip{perspective:900px;opacity:0;animation:cardIn .8s cubic-bezier(.2,1.3,.4,1) .9s forwards}
+.reveal .flip .acard{animation:flipY .8s ease-out .9s both}
+@keyframes cardIn{from{opacity:0;transform:scale(.4) translateY(40px)}to{opacity:1;transform:none}}
+@keyframes flipY{from{transform:rotateY(180deg)}to{transform:rotateY(0)}}
+.reveal .rv-text{display:flex;flex-direction:column;align-items:center;gap:8px;opacity:0;animation:fadeUp .5s ease-out 1.5s forwards}
+.reveal .rv-text b{font-size:21px}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.rv-r{font-weight:900;letter-spacing:.12em;text-transform:uppercase;font-size:14px;padding:4px 12px;border-radius:99px;background:rgba(255,255,255,.12)}
+.rv-r.r-rare{color:#9fd0ff}.rv-r.r-epic{color:#e2b8ff}.rv-r.r-legendary{color:#2a1a00;background:linear-gradient(90deg,#ffe08a,#ffb36b)}
+.newtag{font-weight:900;font-size:12px;background:#ff6f91;color:#fff;padding:3px 10px;border-radius:99px;animation:pulse 1.4s infinite}
+.reveal .rays{position:absolute;top:150px;left:50%;width:600px;height:600px;margin:-300px 0 0 -300px;opacity:0;pointer-events:none;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.0) 0 10deg,rgba(255,255,255,.09) 10deg 20deg);border-radius:50%;animation:raysIn .6s ease-out .9s forwards,spin 14s linear infinite;-webkit-mask:radial-gradient(circle,#000 20%,transparent 70%);mask:radial-gradient(circle,#000 20%,transparent 70%)}
+.rv-rare .rays{background:repeating-conic-gradient(rgba(120,180,255,0) 0 10deg,rgba(120,180,255,.22) 10deg 20deg)}
+.rv-epic .rays{background:repeating-conic-gradient(rgba(190,120,255,0) 0 10deg,rgba(190,120,255,.32) 10deg 20deg)}
+.rv-legendary .rays{background:repeating-conic-gradient(rgba(255,210,90,0) 0 8deg,rgba(255,210,90,.45) 8deg 16deg)}
+@keyframes raysIn{to{opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.levelup .q{font-size:26px}

@@ -18,6 +18,8 @@ panel over any game, the pet and Watch & listen so you can talk while you play.
 deleted from the database too). ✓ sent, ✓✓ delivered, blue ✓✓ seen. 🔍 searches old messages, and lists all photos or voice notes.
 Messages typed while offline wait in an outbox and send when you're back. The chat header shows "Online now" / "Last seen".
 **Profile pictures:** in Settings, pick a photo, drag/zoom it inside a circle, and save. It's shrunk on the phone to 384×384 (~15–60 KB), stored in the database (media table, not on disk) and only room members can fetch it. Shows in the home header, chat, stats, scoreboards and message names; remove it to go back to your emoji. Not shown in push notifications (they'd need a public image URL).
+**Card album 🎴:** 36 cute animal cards (original SVG art in `public/animals.js`, no outside images) in four rarities: Common 62%, Rare 27%, Epic 9%, Legendary 2% at level 1. Every 10th card is Rare or better. Each person earns card packs (10 points = 1 pack, up to 6 earned packs a day) from chatting, finished game rounds, the daily question, surprises, love notes and pet care, plus a free card every day, 3 starter packs and a bonus pack each level-up. Opening a pack plays a reveal (gold rays for Legendary). Collections are personal, shown in one shared album: both counts, ×duplicates, a face badge for cards only your partner has, locked silhouettes for missing ones. Spare duplicates can be gifted to your partner (5 a day).
+**Couple level:** one shared level for the two of you, on the Home screen. XP: message +2 (one per 4 s, 50 a day), heart +1 (one per 30 s, 15 a day), daily answer +15 (+10 each when you both answer), finished game round +10 each (25 a day), surprise / note / pet care +3 (12 a day). Unsending a message within 10 minutes takes its XP and point back. Level L→L+1 needs 100×L XP. Each level up gives both of you a bonus pack, a new title and slightly better Epic/Legendary odds (+0.3% / +0.1% per level, capped at 14% / 4%). The celebration waits for Home, the album or Stats so it never covers the chat or a game. Stored on the room in the database (`server/cards.js`).
 **Home:** a daily-streak card (days in a row you both answered, plus your best), an "Add to home screen" card and a
 notifications card. **Notifications** (web push) for chat, hearts, surprises, love notes and reactions while the app is closed
 or in the background. Needs `VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (and optionally `VAPID_SUBJECT`) set on the server;
@@ -31,6 +33,7 @@ npm start          # http://localhost:3000   (data is saved in ./data/rooms.json
 npm test           # rules + hidden-answer checks + QoL checks (test/qol.js) with two pretend phones
 node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves screenshots
 node test/browser-pfp.js   # profile pictures: upload, partner sees it, change, remove (screenshots)
+node test/browser-cards.js   # cards + level: album, pack reveal, legendary, gifting, level-up (screenshots)
 node test/browser-qol.js   # same for reactions, replies, search, offline outbox, streak, install + notifications cards
 ```
 

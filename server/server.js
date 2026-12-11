@@ -8,6 +8,7 @@ const G = require('./games');
 const G2 = require('./games2');
 const G3 = require('./games3');
 const X = require('./extras');
+const K = require('./cards');
 const { createStore, MEDIA_MAX_BYTES } = require('./store');
 const { createPush } = require('./push');
 const zlib = require('zlib');
@@ -134,6 +135,7 @@ function createApp(opts = {}) {
         v.stats.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score));
         v.stats.together.tt = { fooled: gm.tt.fooled, caught: gm.tt.caught }; }
       Object.assign(v, X.views(room, slot, t));
+      Object.assign(v, K.view(room, slot, t));
       const mk = marks(room);
       v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0, partnerRead: mk.read[p] || 0, partnerDelivered: Math.max(mk.dlv[p] || 0, mk.read[p] || 0) };
       v.push = { on: push.has(room, slot), available: push.enabled };
@@ -246,6 +248,7 @@ function createApp(opts = {}) {
         if (!room.members[G.other(slot)]) { e = 'Your person has not joined yet'; break; }
         if (msg.t === 'heart') {
           room.hearts.sent[slot]++; room.hearts.unseen[G.other(slot)]++;
+          K.earn(room, slot, 'heart', t);
           notifyPartner(room, slot, { body: 'is thinking of you 💗', tag: 'heart', url: '/' }, 'heart', 20000);
         } else if (msg.t === 'heart.seen') room.hearts.unseen[slot] = 0;
         break;
@@ -295,6 +298,7 @@ function createApp(opts = {}) {
           const upd = await store.unsend(room.code, id, t);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.upd', message: upd });
           if (room.pins && room.pins.some((x) => x.id === id)) { room.pins = room.pins.filter((x) => x.id !== id); changed = true; }
+          K.revoke(room, slot, 'm' + id, t); changed = true;
         } else if (msg.t === 'chat.pin') { // pin / unpin any message; both phones see the bar change through the room view
           const id = msg.id | 0; if (!room.pins) room.pins = [];
           const has = room.pins.some((x) => x.id === id);
@@ -353,6 +357,7 @@ function createApp(opts = {}) {
           if (isConnected(room.code, other)) mk.dlv[other] = Math.max(mk.dlv[other] || 0, row.id);
           if (watching) mk.read[other] = Math.max(mk.read[other] || 0, row.id);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.msg', message: row });
+          K.earn(room, slot, 'chat', t, 'm' + row.id);
           notifyPartner(room, slot, { body: media ? ({ image: '📷 Sent you a photo', voice: '🎤 Sent you a voice note', gif: '🎞️ Sent you a GIF', sticker: '💝 Sent you a sticker' })[media.kind] : text.slice(0, 140), tag: 'chat', url: '/#chat' });
         } else { e = 'Unknown action'; changed = false; }
         break;
@@ -360,12 +365,21 @@ function createApp(opts = {}) {
       case 'sync': break;
       default: {
         if (!room.members.b) { e = 'Waiting for your person to join'; break; }
-        if (X.PREFIX[msg.t.split('.')[0]]) {
+        const sig0 = K.playSig(room);
+        if (K.PREFIX[msg.t.split('.')[0]]) {
+          const res = K.handle(room, slot, msg, t); e = res.e || null;
+          if (res.got) send(ws, { t: 'cards.got', card: res.got });
+          if (res.gift) for (const [sock, c] of socketsFor(room.code)) if (c.slot !== slot) send(sock, { t: 'cards.gift', id: res.gift.id });
+        }
+        else if (X.PREFIX[msg.t.split('.')[0]]) {
           e = X.handle(room, slot, msg, t);
           if (!e && msg.t === 'surprise') { const q = room.surprises[G.other(slot)]; const s2 = q[q.length - 1]; notifyPartner(room, slot, { body: s2.e + ' ' + s2.text, tag: 'surprise', url: '/' }); }
           if (!e && msg.t === 'note.send') { const n = room.notes[room.notes.length - 1]; notifyPartner(room, slot, { body: n.openAt ? '💌 Left you a sealed love note' : '💌 Left you a love note', tag: 'note', url: '/#notes' }); }
         }
-        else if (msg.t === 'daily.lock') e = G.dailyLock(room, slot, msg, t);
+        else if (msg.t === 'daily.lock') {
+          e = G.dailyLock(room, slot, msg, t);
+          if (!e) { K.earn(room, slot, 'daily', t); const rec = room.daily[G.etDate(t)]; if (rec && rec.answers.a && rec.answers.b) for (const s2 of ['a', 'b']) K.earn(room, s2, 'dailyBoth', t); }
+        }
         else if (msg.t === 'wyr.pick') e = G.wyrPick(room, slot, msg);
         else if (msg.t === 'wyr.next') G.wyrNext(room.games.wyr);
         else if (msg.t.startsWith('q21.')) e = G.q21(room, slot, msg);
@@ -375,6 +389,12 @@ function createApp(opts = {}) {
         else if (G2.PREFIX[msg.t.split('.')[0]]) e = G2.handle(room, slot, msg);
         else if (G3.PREFIX[msg.t.split('.')[0]]) e = G3.handle(room, slot, msg, t);
         else { e = 'Unknown action'; changed = false; }
+        // a finished game round (a win, a draw, a reveal) counts for both of you; cozy extras count for whoever did them
+        if (!e) {
+          const done = K.playSig(room) - sig0;
+          if (done > 0) for (const s2 of ['a', 'b']) K.earn(room, s2, 'game', t);
+          if (msg.t === 'surprise' || msg.t === 'note.send' || /^pet\.(feed|play|cuddle)$/.test(msg.t)) K.earn(room, slot, 'cozy', t);
+        }
       }
     }
     if (e) { err(e); send(ws, { t: 'room', room: viewFor(room, slot) }); return; }

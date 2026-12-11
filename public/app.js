@@ -3,7 +3,7 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
+  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'cards'];
   const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
 
   function h(tag, props, ...kids) {
@@ -176,8 +176,13 @@
       S.partnerTyping = false;
       S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.stale = false; S.chat = emptyChat(); clearCaches();
       S.notice = 'That room is not available any more. You can start a fresh one.'; render();
+    } else if (m.t === 'cards.got') {
+      if (S.room && S.room.cards) { if (m.card.free) S.room.cards.freeReady = false; else S.room.cards.pulls = Math.max(0, S.room.cards.pulls - 1); }
+      S.reveal = { card: m.card, n: Date.now() }; render();
+    } else if (m.t === 'cards.gift') {
+      const a = AN.BY_ID[m.id]; if (a && S.room) { floatHearts(8, '🎴'); toast(S.room.partner.name + ' gifted you a ' + a.name + ' card 💝'); tx({ t: 'cards.giftseen' }); }
     } else if (m.t === 'err') {
-      S.busy = false; toast(m.msg); render();
+      S.busy = false; if (S.reveal && S.reveal.waiting) S.reveal = null; toast(m.msg); render();
     }
   }
 
@@ -326,6 +331,7 @@
     const turns = gameTiles(r).filter((t) => t.b).length;
     return h('div', { class: 'stack' },
       topBar(r),
+      levelCard(r),
       h('button', { class: 'heart', onclick: sendHeart },
         h('span', { class: 'big pulse' }, '💗'),
         h('span', null, h('b', null, 'Thinking of you'), h('span', { class: 'muted small' }, 'Tap to send ' + p.name + ' a heart · ' + r.hearts.sent + ' sent, ' + r.hearts.received + ' received'))),
@@ -466,6 +472,7 @@
   function cozyTiles(r) {
     const g = r.pet; const n = r.notes; const w = r.watch;
     return [
+      { v: 'cards', e: '🎴', t: 'Card album', d: r.cards ? Object.keys(r.cards.mine).length + ' / ' + AN.ANIMALS.length + ' cute animals' : 'Collect cute animals', b: r.cards && (r.cards.pulls || r.cards.freeReady) ? (r.cards.pulls + (r.cards.freeReady ? 1 : 0)) + ' to open' : null, n: !r.cards || !Object.keys(r.cards.mine).length },
       { v: 'surprise', e: '🎁', t: 'Surprise!', d: 'Send ' + r.partner.name + ' something cute', on: sendSurprise },
       { v: 'pet', e: g.adopted ? g.kind : '🥚', t: g.adopted ? g.name : 'Our pet', d: g.adopted ? (MOOD[g.mood] || MOOD.okay)[1] + ' ' + g.happiness + '% happy' : 'Adopt a little friend', b: g.adopted && g.happiness < 40 ? 'Needs you' : (!g.adopted ? 'New' : null) },
       { v: 'notes', e: '💌', t: 'Love notes', d: n.waiting ? n.waiting + ' sealed for later' : 'Leave a sweet note', b: n.unread ? n.unread + ' new' : null },
@@ -653,7 +660,7 @@
     const p = r.partner; const mine = (s) => s === r.slot;
     const td0 = r.td || {}; const dg0 = r.dg || {};
     return [
-      { v: 'uno', e: '🎴', t: 'Uno', d: 'Match colours, stack +4s', b: r.uno && !r.uno.winner && mine(r.uno.turn) ? 'Your turn' : null, n: true },
+      { v: 'uno', e: '🎴', t: 'Uno', d: 'Match colours, skips & wilds', b: r.uno && !r.uno.winner && mine(r.uno.turn) ? 'Your turn' : null, n: true },
       { v: 'er', e: '🧩', t: 'Emoji riddles', d: 'Guess the movie, song or phrase', b: r.er && !r.er.over && !r.er.solved && !r.er.out ? (r.er.partner.solved ? p.name + ' got it' : null) : null, n: true },
       { v: 'tt', e: '🤥', t: 'Two truths & a lie', d: 'Spot the fib', b: r.tt && ((r.tt.phase === 'write' && r.tt.iAmTeller) || (r.tt.phase === 'guess' && !r.tt.iAmTeller)) ? 'Your turn' : null, n: true },
       { v: 'wyr', e: '🤔', t: 'Would you rather', d: 'Pick in secret, then reveal', b: r.wyr.partnerPicked && !r.wyr.mine ? p.name + ' picked' : null },
@@ -1528,6 +1535,132 @@
     return h('div', { class: 'viewer', onclick: () => { S.viewer = null; render(); } }, h('img', { src: S.viewer, alt: 'photo' }), h('button', { class: 'iconbtn', 'aria-label': 'Close photo' }, '✕'));
   }
 
+  // ----- cute animal cards + couple level -----
+  const AN = window.OurRoomAnimals || { ANIMALS: [], BY_ID: {}, RARITIES: [], draw: () => '' };
+  const RNAME = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+  function svgEl(html) { const d = document.createElement('div'); d.className = 'art'; d.innerHTML = html; return d; }
+  function animalCard(id, o) {
+    const a = AN.BY_ID[id]; o = o || {};
+    const has = !!o.show;
+    return h(o.tag || 'div', { class: 'acard r-' + a.r + (has ? '' : ' locked') + (o.big ? ' big' : ''), onclick: o.onclick || null, 'data-card': id, 'aria-label': has ? a.name + ', ' + RNAME[a.r] : 'Locked ' + RNAME[a.r] + ' card' },
+      h('div', { class: 'acard-in' },
+        h('span', { class: 'rar' }, RNAME[a.r]),
+        svgEl(AN.draw(id, { silhouette: !has })),
+        h('b', { class: 'an' }, has ? a.name : '???'),
+        o.big && has ? h('span', { class: 'aline' }, a.line) : null,
+        o.count > 1 ? h('span', { class: 'cnt' }, '×' + o.count) : null,
+        o.who ? h('span', { class: 'who2' }, o.who) : null));
+  }
+  function levelCard(r) {
+    const L = r.lvl; if (!L) return null; const c = r.cards;
+    const pct = Math.max(3, Math.round((L.into / L.need) * 100));
+    return h('button', { class: 'lvl-card', onclick: () => go('cards') },
+      h('span', { class: 'lvl-badge' }, h('small', null, 'LV'), String(L.level)),
+      h('span', { class: 'grow' },
+        h('b', null, L.title),
+        h('span', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })),
+        h('span', { class: 'muted small' }, (L.need - L.into) + ' XP to level ' + (L.level + 1) + ' · chat, play and answer together')),
+      c && (c.pulls || c.freeReady) ? h('span', { class: 'badge' }, '🎴 ' + (c.pulls + (c.freeReady ? 1 : 0))) : null);
+  }
+  function openPack(kind) {
+    if (S.reveal && !S.reveal.done) return;
+    S.reveal = { waiting: true }; act({ t: kind === 'free' ? 'cards.free' : 'cards.open' }); render();
+    setTimeout(() => { if (S.reveal && S.reveal.waiting) { S.reveal = null; render(); } }, 6000);
+  }
+  function cardsView(r) {
+    const c = r.cards; const L = r.lvl; const p = r.partner;
+    const f = S.albumFilter || 'all';
+    const mine = c.mine || {}, theirs = c.partner || {};
+    const order = { common: 0, rare: 1, epic: 2, legendary: 3 };
+    const list = AN.ANIMALS.slice().sort((x, y) => order[x.r] - order[y.r]).filter((a) => f === 'all' || (f === 'mine' ? mine[a.id] : f === 'theirs' ? theirs[a.id] : !mine[a.id] && !theirs[a.id]));
+    const ownMine = Object.keys(mine).length, ownTheirs = Object.keys(theirs).length;
+    const ours = AN.ANIMALS.filter((a) => mine[a.id] || theirs[a.id]).length;
+    const chip = (k, label) => h('button', { class: 'chip' + (f === k ? ' on' : ''), onclick: () => { S.albumFilter = k; render(); } }, label);
+    const ptsPct = Math.round((c.pts / c.ptsPer) * 100);
+    return h('div', { class: 'stack' }, back('🎴 Our card album', 'home'),
+      h('div', { class: 'card stack pack-card' },
+        h('div', { class: 'row' },
+          h('div', { class: 'pack-ico' + (c.pulls ? ' shake' : '') }, '🎁'),
+          h('div', { class: 'grow' }, h('b', null, c.pulls ? c.pulls + (c.pulls === 1 ? ' card pack to open' : ' card packs to open') : 'No packs right now'),
+            h('span', { class: 'muted small' }, c.earnedToday >= c.earnedCap ? 'You earned all ' + c.earnedCap + ' packs for today 🌙' : 'Next pack: ' + c.pts + ' / ' + c.ptsPer + ' points'),
+            h('span', { class: 'bar' }, h('i', { style: 'width:' + (c.earnedToday >= c.earnedCap ? 100 : ptsPct) + '%' })))),
+        h('button', { class: 'btn primary', disabled: !c.pulls, onclick: () => openPack('pack') }, c.pulls ? '✨ Open a pack' : 'Earn packs by chatting & playing'),
+        c.freeReady ? h('button', { class: 'btn soft', onclick: () => openPack('free') }, '🌞 Today’s free card') : h('p', { class: 'muted small center' }, '🌙 Free card collected today. Another one tomorrow.')),
+      h('div', { class: 'album-head' },
+        h('div', { class: 'ah' }, face(r.me), h('b', null, ownMine), h('span', { class: 'muted small' }, '/ ' + AN.ANIMALS.length)),
+        h('div', { class: 'ah mid' }, h('b', null, '💞 ' + ours + ' / ' + AN.ANIMALS.length), h('span', { class: 'muted small' }, 'found together')),
+        h('div', { class: 'ah' }, face(p), h('b', null, ownTheirs), h('span', { class: 'muted small' }, '/ ' + AN.ANIMALS.length))),
+      h('div', { class: 'chips' }, chip('all', 'All'), chip('mine', 'Mine'), chip('theirs', p.name + '’s'), chip('missing', 'Missing')),
+      h('div', { class: 'album' }, list.map((a) => {
+        const m = mine[a.id] || 0, t2 = theirs[a.id] || 0;
+        const who = (m ? '•' : '') && null;
+        void who;
+        return animalCard(a.id, { show: m || t2, count: m, tag: 'button', onclick: () => { S.cardInfo = a.id; render(); },
+          who: m && t2 ? h('span', { class: 'both' }, face(r.me), face(p)) : (t2 && !m ? h('span', { class: 'only' }, face(p)) : null) });
+      })),
+      list.length ? null : h('p', { class: 'muted small center' }, f === 'missing' ? 'You found every animal together! 🏆' : 'Nothing here yet. Open a pack!'),
+      h('div', { class: 'card stack small' },
+        h('b', null, 'Drop chances at level ' + L.level),
+        h('div', { class: 'odds' }, ['common', 'rare', 'epic', 'legendary'].map((k) => h('span', { class: 'odd r-' + k }, RNAME[k], h('b', null, L.odds[k] + '%')))),
+        h('p', { class: 'muted small' }, 'Every 10th card is Rare or better' + (c.pity > 0 ? ' (' + c.pity + ' to go)' : ' (next one!)') + '. Higher levels nudge Epic and Legendary up a little.'),
+        h('p', { class: 'muted small' }, 'Earn packs: chat 💬, finish games 🎮, answer the daily question 🌅, send surprises, notes and care for your pet. Up to ' + c.earnedCap + ' packs a day, plus a free card every day and a bonus pack each level-up.')),
+      cardInfoSheet(r));
+  }
+  function cardInfoSheet(r) {
+    const id = S.cardInfo; if (!id) return null; const a = AN.BY_ID[id]; const c = r.cards;
+    const m = c.mine[id] || 0, t2 = c.partner[id] || 0; const close = () => { S.cardInfo = null; render(); };
+    return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
+      h('div', { class: 'sheet stack center card-info' },
+        animalCard(id, { show: m || t2, big: true }),
+        h('p', { class: 'muted small' }, m ? 'You have ' + m + (m === 1 ? ' copy' : ' copies') : 'You don’t have this one yet', ' · ', t2 ? r.partner.name + ' has ' + t2 : r.partner.name + ' doesn’t have it'),
+        m > 1 ? h('button', { class: 'btn primary', disabled: c.giftsLeft <= 0, onclick: () => { act({ t: 'cards.gift', id }); floatHearts(5, '🎴'); toast('Sent a ' + a.name + ' card to ' + r.partner.name + ' 💝'); close(); } }, '💝 Gift a spare to ' + r.partner.name) : null,
+        h('button', { class: 'btn soft', onclick: close }, 'Close')));
+  }
+  function renderCardsPop() {
+    const r = S.room; let el = $('cards-pop');
+    const live = r && r.partner && r.lvl && document.visibilityState === 'visible';
+    let mode = null;
+    if (live && S.reveal && S.reveal.card) mode = 'reveal';
+    // the celebration waits for a calm screen, so it never covers the chat or a game in progress
+    else if (live && r.lvl.level > (r.lvl.seen || 1) && !S.reveal && !S.sheet && !S.mini && ['home', 'cards', 'stats'].includes(view())) mode = 'level';
+    if (!mode) { if (el) el.remove(); return; }
+    const key = mode === 'reveal' ? 'r' + S.reveal.n : 'l' + r.lvl.level;
+    if (el && el.dataset.key === key) return;
+    if (el) el.remove();
+    let fresh;
+    if (mode === 'reveal') {
+      const g = S.reveal.card; const a = AN.BY_ID[g.id];
+      const more = r.cards.pulls > 0;
+      const done = () => { S.reveal = null; render(); };
+      fresh = h('div', { id: 'cards-pop', class: 'reveal-bg rv-' + g.r, onclick: (e) => { if (e.target.id === 'cards-pop') done(); } },
+        h('div', { class: 'reveal' },
+          h('div', { class: 'rays' }),
+          h('div', { class: 'pack' }, '🎁'),
+          h('div', { class: 'flip' }, animalCard(g.id, { show: true, big: true })),
+          h('div', { class: 'rv-text' },
+            h('div', { class: 'rv-r r-' + g.r }, RNAME[g.r] + (g.r === 'legendary' ? ' ✨' : '')),
+            h('b', null, g.isNew ? 'New friend: ' + a.name + '!' : a.name + ' again (×' + g.count + ')'),
+            g.isNew ? h('span', { class: 'newtag' }, 'NEW') : h('span', { class: 'muted small' }, 'Spares can be gifted to ' + r.partner.name),
+            h('div', { class: 'row', style: 'gap:10px;justify-content:center' },
+              more ? h('button', { class: 'btn primary', onclick: (e) => { e.stopPropagation(); S.reveal = null; openPack('pack'); } }, 'Open another (' + r.cards.pulls + ')') : null,
+              h('button', { class: 'btn soft', onclick: done }, more ? 'Later' : 'Yay! 💞')))));
+      if (g.r === 'legendary' || g.r === 'epic') setTimeout(() => { for (let i = 0; i < (g.r === 'legendary' ? 18 : 9); i++) setTimeout(() => floatHearts(1, ['✨', '⭐', '💫', '💖'][i % 4]), i * 80); }, 1100);
+      if (navigator.vibrate) setTimeout(() => navigator.vibrate(g.r === 'legendary' ? [60, 40, 60, 40, 160] : 40), 1000);
+    } else {
+      const L = r.lvl;
+      const close = () => { tx({ t: 'lvl.seen' }); L.seen = L.level; renderCardsPop(); };
+      fresh = h('div', { id: 'cards-pop', class: 'surprise-bg', onclick: (e) => { if (e.target.id === 'cards-pop') close(); } },
+        h('div', { class: 'surprise pop levelup' },
+          h('div', { class: 'lvl-badge huge' }, h('small', null, 'LEVEL'), String(L.level)),
+          h('div', { class: 'q' }, 'Level up! 🎉'),
+          h('div', null, r.me.name + ' & ' + r.partner.name + ' are now ', h('b', null, L.title)),
+          h('div', { class: 'muted small' }, '🎴 +' + (L.level - (L.seen || 1)) + ' bonus card pack' + (L.level - (L.seen || 1) > 1 ? 's' : '') + ' each · rare cards a tiny bit more likely'),
+          h('button', { class: 'btn primary', onclick: close }, 'Yay us 💞')));
+      for (let i = 0; i < 16; i++) setTimeout(() => floatHearts(1, ['🎉', '💖', '⭐', '🎊'][i % 4]), i * 90);
+    }
+    fresh.dataset.key = key; document.body.appendChild(fresh);
+  }
+
   // ----- surprise popup -----
   const SURPRISE_EMOJI = { hearts: ['💗', '💖', '💞', '💕'], kisses: ['😘', '💋', '💗'], sparkles: ['✨', '⭐', '💫'], flowers: ['🌸', '🌷', '🌹', '💐'] };
   let surpriseShown = '';
@@ -1798,7 +1931,7 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt }[v] || home)(r);
+    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt, cards: cardsView }[v] || home)(r);
   }
   function connBanner() {
     if (!(S.session || S.room)) return null;
@@ -1832,7 +1965,7 @@
       live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
-    renderTypingPop(); renderSurprise();
+    renderTypingPop(); renderSurprise(); renderCardsPop();
     document.body.classList.toggle('minichat', !!(S.mini && live && MINI_VIEWS().includes(view())));
     const mini2 = $('mini-list');
     if (mini2 && (miniWas || S.chat.stickBottom)) mini2.scrollTop = mini2.scrollHeight;
