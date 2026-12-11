@@ -8,6 +8,9 @@ const G = require('./games');
 const G2 = require('./games2');
 const X = require('./extras');
 const { createStore, MEDIA_MAX_BYTES } = require('./store');
+const { createPush } = require('./push');
+const zlib = require('zlib');
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const MEDIA_TYPES = { image: ['image/jpeg', 'image/png', 'image/webp'], voice: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/aac', 'audio/mpeg'] };
 
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -29,6 +32,7 @@ function newCode(rooms) {
 
 function createApp(opts = {}) {
   const store = opts.store || createStore();
+  const push = opts.push || createPush();
   const now = opts.now || (() => Date.now());
   let rooms = {};
   const sockets = new Map(); // ws -> {code, slot}
@@ -76,7 +80,22 @@ function createApp(opts = {}) {
 
   // ---------- views ----------
   const socketsFor = (code) => [...sockets].filter(([, c]) => c.code === code);
-  const isOnline = (code, slot) => socketsFor(code).some(([ws, c]) => c.slot === slot && ws.readyState === 1);
+  // "online" = the app is open and on screen on at least one of their phones
+  const isOnline = (code, slot) => socketsFor(code).some(([ws, c]) => c.slot === slot && ws.readyState === 1 && c.visible !== false);
+  const isConnected = (code, slot) => socketsFor(code).some(([ws, c]) => c.slot === slot && ws.readyState === 1);
+  function marks(room) {
+    if (!room.chatMarks) room.chatMarks = { read: { a: 0, b: 0 }, dlv: { a: 0, b: 0 }, init: false };
+    return room.chatMarks;
+  }
+  // push to the partner only when none of their phones has the app on screen
+  const pushGate = new Map();
+  function notifyPartner(room, slot, payload, gateKey, gateMs) {
+    const p = G.other(slot);
+    if (!push.enabled || !room.members[p] || isOnline(room.code, p) || !push.has(room, p)) return;
+    if (gateKey) { const k = room.code + p + gateKey; const last = pushGate.get(k) || 0; if (Date.now() - last < gateMs) return; pushGate.set(k, Date.now()); }
+    const me = room.members[slot];
+    push.notify(room, p, { title: me.emoji + ' ' + me.name, ...payload }, () => markDirty(room.code)).catch(() => {});
+  }
   const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, online, lastSeen: m.lastSeen });
 
   function viewFor(room, slot) {
@@ -99,7 +118,9 @@ function createApp(opts = {}) {
       Object.assign(v, G2.views(room, slot));
       v.stats = G2.stats(room);
       Object.assign(v, X.views(room, slot, t));
-      v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0 };
+      const mk = marks(room);
+      v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0, partnerRead: mk.read[p] || 0, partnerDelivered: Math.max(mk.dlv[p] || 0, mk.read[p] || 0) };
+      v.push = { on: push.has(room, slot), available: push.enabled };
     }
     return v;
   }
@@ -170,7 +191,9 @@ function createApp(opts = {}) {
       }
       if (!slot) return send(ws, { t: 'gone' });
       attach(ws, room, slot);
+      if (msg.hidden) sockets.get(ws).visible = false;
       room.members[slot].lastSeen = now();
+      { const mk = marks(room); if (room.lastMsgId) mk.dlv[slot] = Math.max(mk.dlv[slot] || 0, room.lastMsgId); }
       markDirty(code); broadcast(room); return;
     }
 
@@ -178,6 +201,11 @@ function createApp(opts = {}) {
     const room = rooms[ctx.code]; if (!room) return err('Room not found');
     const slot = ctx.slot; const t = now();
     room.members[slot].lastSeen = t;
+    if (msg.t === 'vis') { // app went to the background / came back: drives "online" and push
+      const was = isOnline(room.code, slot); ctx.visible = !!msg.on;
+      if (was !== isOnline(room.code, slot)) { markDirty(room.code); broadcast(room); }
+      return;
+    }
     let e = null; let changed = true;
 
     switch (msg.t.split('.')[0]) {
@@ -190,6 +218,7 @@ function createApp(opts = {}) {
         if (!room.members[G.other(slot)]) { e = 'Your person has not joined yet'; break; }
         if (msg.t === 'heart') {
           room.hearts.sent[slot]++; room.hearts.unseen[G.other(slot)]++;
+          notifyPartner(room, slot, { body: 'is thinking of you 💗', tag: 'heart', url: '/' }, 'heart', 20000);
         } else if (msg.t === 'heart.seen') room.hearts.unseen[slot] = 0;
         break;
       case 'chat': {
@@ -198,6 +227,10 @@ function createApp(opts = {}) {
         if (msg.t === 'chat.seen') {
           room.chatUnseen[slot] = 0;
           const c = sockets.get(ws); if (c) c.watching = true;
+          const mk = marks(room); const upTo = Math.min(msg.upTo | 0, room.lastMsgId || (msg.upTo | 0));
+          if (upTo > (mk.read[slot] || 0)) mk.read[slot] = upTo;
+          if (room.lastMsgId && !msg.upTo) mk.read[slot] = room.lastMsgId;
+          mk.dlv[slot] = Math.max(mk.dlv[slot] || 0, mk.read[slot]);
         } else if (msg.t === 'chat.away') {
           const c = sockets.get(ws); if (c) c.watching = false;
           changed = false;
@@ -206,6 +239,41 @@ function createApp(opts = {}) {
           const hist = await store.loadMessages(room.code, { beforeId, limit: 200 });
           send(ws, { t: 'chat', messages: hist.messages, hasMore: hist.hasMore, prepend: !!beforeId });
           changed = false;
+          if (!beforeId && hist.messages.length) {
+            const last = hist.messages[hist.messages.length - 1].id; const mk = marks(room);
+            if (!mk.init) { // first time on this version: whatever was already "seen" counts as read
+              mk.init = true; room.lastMsgId = Math.max(room.lastMsgId || 0, last);
+              for (const s of ['a', 'b']) if (room.chatUnseen && room.chatUnseen[s] === 0) { mk.read[s] = Math.max(mk.read[s] || 0, room.lastMsgId); mk.dlv[s] = Math.max(mk.dlv[s] || 0, room.lastMsgId); }
+            }
+            if (last > (mk.dlv[slot] || 0)) { mk.dlv[slot] = last; changed = true; }
+          }
+        } else if (msg.t === 'chat.react') {
+          changed = false;
+          const id = msg.id | 0; const e2 = String(msg.e || '');
+          if (e2 && !REACTIONS.includes(e2)) { e = 'Pick one of the reactions'; break; }
+          const m = await store.getMessage(room.code, id);
+          if (!m || m.del) { e = 'That message is gone'; break; }
+          const ex = { ...(m.raw.extra || {}) }; const rx = { ...(ex.rx || {}) };
+          if (!e2 || rx[slot] === e2) delete rx[slot]; else rx[slot] = e2;
+          ex.rx = rx;
+          const upd = await store.setExtra(room.code, id, ex);
+          for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.upd', message: upd });
+          if (rx[slot] && m.slot !== slot) notifyPartner(room, slot, { body: 'Reacted ' + rx[slot] + ' to ' + (m.kind === 'image' ? 'your photo' : m.kind === 'voice' ? 'your voice note' : '“' + String(m.text).slice(0, 60) + '”'), tag: 'react', url: '/#chat' }, 'react', 15000);
+        } else if (msg.t === 'chat.unsend') {
+          changed = false;
+          const id = msg.id | 0; const m = await store.getMessage(room.code, id);
+          if (!m || m.slot !== slot) { e = 'You can only unsend your own messages'; break; }
+          if (m.del) break;
+          const upd = await store.unsend(room.code, id, t);
+          for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.upd', message: upd });
+        } else if (msg.t === 'chat.search') {
+          changed = false;
+          if (limited('search:' + room.code + slot, 30, 60e3)) { e = 'Searching a lot! Wait a moment'; break; }
+          const kind = msg.kind === 'image' || msg.kind === 'voice' ? msg.kind : null;
+          const q = G.clamp(msg.q, 60);
+          if (!kind && q.length < 2) { send(ws, { t: 'chat.found', q, kind, results: [] }); break; }
+          const results = await store.search(room.code, { q, kind });
+          send(ws, { t: 'chat.found', q, kind, results });
         } else if (msg.t === 'chat.typing') {
           setTyping(room.code, slot, !!msg.on);
           changed = false;
@@ -222,18 +290,35 @@ function createApp(opts = {}) {
             if (kind === 'voice') media.dur = Math.max(0, Math.min(60, Number(msg.dur) || 0));
           }
           if (!text && !media) { e = 'Type a message first'; break; }
-          const row = await store.appendMessage(room.code, { slot, text: media ? '' : text, at: t, ...(media || {}) });
+          let re = null;
+          if (msg.replyTo != null) {
+            const q = await store.getMessage(room.code, msg.replyTo | 0);
+            if (!q || q.del) { e = 'That message was unsent'; break; }
+            re = { id: q.id, slot: q.slot, text: String(q.text || '').slice(0, 120), kind: q.kind || null };
+          }
+          const row = await store.appendMessage(room.code, { slot, text: media ? '' : text, at: t, ...(media || {}), ...(re ? { re } : {}) });
+          if (msg.cid) row.cid = String(msg.cid).slice(0, 40); // lets the sender swap its "waiting" bubble for the real one
           const other = G.other(slot);
-          const watching = socketsFor(room.code).some(([sock, c]) => c.slot === other && c.watching && sock.readyState === 1);
+          const watching = socketsFor(room.code).some(([sock, c]) => c.slot === other && c.watching && c.visible !== false && sock.readyState === 1);
           if (!watching) room.chatUnseen[other]++;
+          room.lastMsgId = Math.max(room.lastMsgId || 0, row.id);
+          const mk = marks(room); mk.init = true;
+          mk.read[slot] = Math.max(mk.read[slot] || 0, row.id); mk.dlv[slot] = mk.read[slot];
+          if (isConnected(room.code, other)) mk.dlv[other] = Math.max(mk.dlv[other] || 0, row.id);
+          if (watching) mk.read[other] = Math.max(mk.read[other] || 0, row.id);
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.msg', message: row });
+          notifyPartner(room, slot, { body: media ? (media.kind === 'image' ? '📷 Sent you a photo' : '🎤 Sent you a voice note') : text.slice(0, 140), tag: 'chat', url: '/#chat' });
         } else { e = 'Unknown action'; changed = false; }
         break;
       }
       case 'sync': break;
       default: {
         if (!room.members.b) { e = 'Waiting for your person to join'; break; }
-        if (X.PREFIX[msg.t.split('.')[0]]) e = X.handle(room, slot, msg, t);
+        if (X.PREFIX[msg.t.split('.')[0]]) {
+          e = X.handle(room, slot, msg, t);
+          if (!e && msg.t === 'surprise') { const q = room.surprises[G.other(slot)]; const s2 = q[q.length - 1]; notifyPartner(room, slot, { body: s2.e + ' ' + s2.text, tag: 'surprise', url: '/' }); }
+          if (!e && msg.t === 'note.send') { const n = room.notes[room.notes.length - 1]; notifyPartner(room, slot, { body: n.openAt ? '💌 Left you a sealed love note' : '💌 Left you a love note', tag: 'note', url: '/#notes' }); }
+        }
         else if (msg.t === 'daily.lock') e = G.dailyLock(room, slot, msg, t);
         else if (msg.t === 'wyr.pick') e = G.wyrPick(room, slot, msg);
         else if (msg.t === 'wyr.next') G.wyrNext(room.games.wyr);
@@ -265,6 +350,34 @@ function createApp(opts = {}) {
     }
     return null;
   }
+  function readJson(req, max) {
+    return new Promise((resolve) => {
+      const chunks = []; let size = 0;
+      req.on('data', (c) => { size += c.length; if (size > max) { req.destroy(); resolve(null); } else chunks.push(c); });
+      req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); } });
+      req.on('error', () => resolve(null));
+    });
+  }
+  async function pushApi(req, res, url) {
+    if (req.method === 'GET' && url.pathname === '/api/push/key') return json(res, 200, { key: push.publicKey });
+    const who = authed(req); if (!who) return json(res, 403, { error: 'Not in this room' });
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    if (limited('push:' + who.room.code + who.slot, 20, 600e3)) return json(res, 429, { error: 'Too many tries' });
+    const body = await readJson(req, 4096); if (!body) return json(res, 400, { error: 'Bad request' });
+    if (url.pathname === '/api/push/subscribe') {
+      if (!push.enabled) return json(res, 503, { error: 'Notifications are not set up on the server yet' });
+      if (!push.subscribe(who.room, who.slot, body.sub, now())) return json(res, 400, { error: 'Bad subscription' });
+      markDirty(who.room.code); broadcast(who.room); return json(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/push/unsubscribe') {
+      push.unsubscribe(who.room, who.slot, String(body.endpoint || '')); markDirty(who.room.code); broadcast(who.room); return json(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/push/test') {
+      const n = await push.notify(who.room, who.slot, { title: 'Our Room 💞', body: 'Notifications are on! You’ll hear from ' + ((who.room.members[G.other(who.slot)] || {}).name || 'your person') + ' here.', tag: 'test', url: '/' }, () => markDirty(who.room.code));
+      return json(res, 200, { sent: n });
+    }
+    return json(res, 404, { error: 'Not found' });
+  }
   async function media(req, res, url) {
     const who = authed(req); if (!who) return json(res, 403, { error: 'Not in this room' });
     if (req.method === 'POST' && url.pathname === '/api/media') {
@@ -295,6 +408,22 @@ function createApp(opts = {}) {
     return json(res, 404, { error: 'Not found' });
   }
 
+  // ---------- static files: read once, compressed once, ETag for cheap re-checks ----------
+  const assets = new Map();
+  function asset(f) {
+    if (assets.has(f)) return assets.get(f);
+    let buf; try { buf = fs.readFileSync(f); } catch { return null; }
+    const ext = path.extname(f);
+    const zip = ['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt'].includes(ext) && buf.length > 512;
+    const a = {
+      buf, etag: '"' + crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20) + '"',
+      gz: zip ? zlib.gzipSync(buf, { level: 9 }) : null,
+      br: zip ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }) : null,
+    };
+    if (!opts.noAssetCache) assets.set(f, a);
+    return a;
+  }
+
   // ---------- http ----------
   const server = http.createServer((req, res) => {
     const headers = {
@@ -304,24 +433,27 @@ function createApp(opts = {}) {
     };
     let url; try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+    if (url.pathname.startsWith('/api/push/')) { pushApi(req, res, url).catch((e) => { console.error('push api error', e.message); json(res, 500, { error: 'Something went wrong' }); }); return; }
     if (url.pathname.startsWith('/api/media')) { media(req, res, url).catch((e) => { console.error('media error', e.message); json(res, 500, { error: 'Something went wrong' }); }); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
     const file = path.normalize(path.join(PUBLIC, p));
     if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
-    fs.readFile(file, (err, buf) => {
-      if (err) { // single-page app: any unknown path opens the app
-        return fs.readFile(path.join(PUBLIC, 'index.html'), (e2, b2) => {
-          if (e2) { res.writeHead(404); return res.end('Not found'); }
-          res.writeHead(200, { ...headers, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(b2);
-        });
-      }
-      const ext = path.extname(file);
-      const noCache = ext === '.html' || path.basename(file) === 'sw.js' || ext === '.js' || ext === '.css' || ext === '.webmanifest';
-      res.writeHead(200, { ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': noCache ? 'no-cache' : 'public, max-age=86400' });
-      res.end(req.method === 'HEAD' ? undefined : buf);
-    });
+    const serve = (f) => {
+      const a = asset(f); if (!a) return false;
+      const ext = path.extname(f);
+      // app files: always re-check, but a 304 costs almost nothing; icons: cache for a week
+      const noCache = ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest';
+      const h2 = { ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': noCache ? 'no-cache' : 'public, max-age=604800', ETag: a.etag, Vary: 'Accept-Encoding' };
+      if (req.headers['if-none-match'] === a.etag) { res.writeHead(304, h2); return res.end(), true; }
+      const ae = String(req.headers['accept-encoding'] || '');
+      let body = a.buf;
+      if (a.br && /\bbr\b/.test(ae)) { body = a.br; h2['Content-Encoding'] = 'br'; } else if (a.gz && /\bgzip\b/.test(ae)) { body = a.gz; h2['Content-Encoding'] = 'gzip'; }
+      h2['Content-Length'] = body.length;
+      res.writeHead(200, h2); res.end(req.method === 'HEAD' ? undefined : body); return true;
+    };
+    if (!serve(file) && !serve(path.join(PUBLIC, 'index.html'))) { res.writeHead(404); res.end('Not found'); } // single-page app: unknown paths open the app
   });
 
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024 });
@@ -350,6 +482,7 @@ function createApp(opts = {}) {
 
   return {
     server, rooms: () => rooms, flush,
+    push,
     async start(port, host) {
       if (process.env.MIGRATE_TO && process.env.DATABASE_URL) {
         const { migrate, deleteSmokeRooms } = require('../tools/migrate');

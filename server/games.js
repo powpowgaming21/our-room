@@ -84,6 +84,13 @@ function dailyView(room, slot, now) {
   let d = bothOn(date) ? date : shiftDate(date, -1), streak = 0;
   while (bothOn(d)) { streak++; d = shiftDate(d, -1); }
   out.streak = streak;
+  // best ever run + whether today already counts, for the streak card on the home screen
+  let best = 0, run = 0, prev = null;
+  for (const k of Object.keys(room.daily || {}).filter(bothOn).sort()) {
+    run = prev && shiftDate(prev, 1) === k ? run + 1 : 1; prev = k; if (run > best) best = run;
+  }
+  out.bestStreak = Math.max(best, streak);
+  out.streakToday = bothOn(date);
   out.history = Object.keys(room.daily || {}).filter((k) => k !== date).sort().reverse().slice(0, 120).map((k) => {
     const r = room.daily[k];
     const m = r.answers[slot] ? r.answers[slot].text : null;

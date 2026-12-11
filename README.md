@@ -14,14 +14,22 @@ countdown on both phones so you press play at the same moment), and themes (Cozy
 Lavender, Mint; each person picks their own).
 **Chat** also sends photos (shrunk on the phone first, max ~450 KB) and voice notes (up to 60 s), and opens as a small
 panel over any game, the pet and Watch & listen so you can talk while you play.
+**Chat extras:** tap a message to react (❤️ 😂 😮 😢 👍 🔥), reply (quotes it), copy or unsend it (photos and voice notes are
+deleted from the database too). ✓ sent, ✓✓ delivered, blue ✓✓ seen. 🔍 searches old messages, and lists all photos or voice notes.
+Messages typed while offline wait in an outbox and send when you're back. The chat header shows "Online now" / "Last seen".
+**Home:** a daily-streak card (days in a row you both answered, plus your best), an "Add to home screen" card and a
+notifications card. **Notifications** (web push) for chat, hearts, surprises, love notes and reactions while the app is closed
+or in the background. Needs `VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (and optionally `VAPID_SUBJECT`) set on the server;
+generate with `npx web-push generate-vapid-keys`. Never commit the private key.
 No ads, no analytics, no trackers. Everything is stored only on the server you run it on.
 
 ## Run it on your computer
 ```
 npm install
 npm start          # http://localhost:3000   (data is saved in ./data/rooms.json)
-npm test           # rules + hidden-answer checks with two pretend phones
+npm test           # rules + hidden-answer checks + QoL checks (test/qol.js) with two pretend phones
 node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves screenshots
+node test/browser-qol.js   # same for reactions, replies, search, offline outbox, streak, install + notifications cards
 ```
 
 ## How it works
@@ -41,7 +49,9 @@ node test/browser.js   # needs Chrome; drives two phone-sized browsers and saves
 - No accounts, no email, no tracking. Room codes and join attempts are rate-limited.
 
 ## Hosting (Render free tier)
-- Web service: free, Node. Sleeps after ~15 min with nobody using it; the first open after that takes ~30–60 seconds.
+- Web service: free, Node. Sleeps after ~15 min with nobody using it; the first open after that takes ~30–60 seconds
+  before it can connect. The app itself now opens instantly from the phone's cache (service worker + last-known room
+  and chat), shows a "Waking up" banner, and files are served compressed with ETags.
 - Database: `DATABASE_URL` is set on the Render service (Environment), not in `render.yaml`.
   Room data and chat history live in Postgres (`rooms` and `messages` tables). To copy them
   to a new database: `node tools/migrate.js "<old url>" "<new url>"` (this copies rooms and chat text, **not** photos or

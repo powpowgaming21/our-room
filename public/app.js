@@ -37,19 +37,34 @@
     joinCode: '', resuming: false, notice: '', draft: {}, sheet: null, skew: 0, installEvt: null, tries: 0, busy: false,
     chat: { messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false },
     partnerTyping: false,
+    outbox: ls.get('outbox', []), replyTo: null, menu: null, search: null, pushLocal: null, update: false,
   };
+  // last known room + recent chat, so the app paints instantly while the free server wakes up
+  { const c = ls.get('roomCache', null); if (S.session && c && c.code === S.session.code) { S.room = c; S.stale = true; }
+    const cc = ls.get('chatCache', null); if (S.session && cc && cc.code === S.session.code && Array.isArray(cc.messages)) S.chat.messages = cc.messages; }
+  let cacheT = null;
+  function saveCaches() {
+    clearTimeout(cacheT);
+    cacheT = setTimeout(() => {
+      if (!S.session || !S.room) return;
+      ls.set('roomCache', S.room);
+      ls.set('chatCache', { code: S.session.code, messages: S.chat.messages.filter((m) => m.id && !m.pending).slice(-40) });
+    }, 600);
+  }
+  const clearCaches = () => { ls.del('roomCache'); ls.del('chatCache'); ls.del('outbox'); S.outbox = []; };
   const qp = new URLSearchParams(location.search);
   if (qp.get('join')) S.joinCode = qp.get('join').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   if (S.joinCode) S.draft['w-code'] = S.joinCode;
   if (S.session) S.resuming = true;
   const view = () => { const v = location.hash.slice(1); return VIEWS.includes(v) ? v : 'home'; };
   const emptyChat = () => ({ messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false });
+  const lastId = () => { const m = S.chat.messages; for (let i = m.length - 1; i >= 0; i--) if (m[i].id) return m[i].id; return 0; };
   function enterChat() {
     if (!S.chat) S.chat = emptyChat();
     if (!S.chat.loaded && !S.chat.loading) { S.chat.loading = true; S.chat.stickBottom = true; tx({ t: 'chat.load' }); }
-    tx({ t: 'chat.seen' });
+    tx({ t: 'chat.seen', upTo: lastId() });
   }
-  function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); }
+  function leaveChat() { tx({ t: 'chat.away' }); stopTyping(); S.menu = null; S.search = null; }
   // tell the partner we're typing: one "on" per 2s while keys are pressed, "off" 3s after the last key, on send or on leaving
   const TY = { on: false, lastSent: 0, idle: null };
   function typing(on) {
@@ -63,7 +78,7 @@
     }
   }
   function stopTyping() { typing(false); }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopTyping(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopTyping(); tx({ t: 'vis', on: document.visibilityState === 'visible' }); });
   const go = (v) => {
     const from = view();
     if (S.mini && !MINI_VIEWS().includes(v)) { S.mini = false; if (v !== 'chat') leaveChat(); }
@@ -90,12 +105,14 @@
     try { ws = new WebSocket(proto + location.host + '/ws'); } catch { return scheduleRetry(); }
     const mine = ws;
     ws.onopen = () => {
+      if (S.lostAt && Date.now() - S.lostAt > 2500 && S.room) toast('Back online ✓');
+      S.lostAt = 0;
       S.conn = 'online'; S.tries = 0; lastMsg = Date.now();
-      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token }); if (view() === 'chat' || S.mini) { S.chat.loaded = false; S.chat.loading = false; enterChat(); } }
+      if (S.session) { S.resuming = true; tx({ t: 'resume', code: S.session.code, token: S.session.token, hidden: document.visibilityState !== 'visible' }); if (view() === 'chat' || S.mini) { S.chat.loaded = false; S.chat.loading = false; enterChat(); } }
       render();
     };
     ws.onmessage = (e) => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
-    ws.onclose = () => { if (mine !== ws) return; S.conn = 'offline'; S.partnerTyping = false; TY.on = false; S.tries++; scheduleRetry(); render(); };
+    ws.onclose = () => { if (mine !== ws) return; if (S.conn === 'online') S.lostAt = Date.now(); S.conn = 'offline'; S.partnerTyping = false; TY.on = false; S.tries++; scheduleRetry(); render(); };
     ws.onerror = () => {};
     clearInterval(beat);
     beat = setInterval(() => {
@@ -112,7 +129,8 @@
     if (!ws || ws.readyState > 1) { S.tries = 0; connect(); } else tx({ t: 'sync' });
     checkHearts();
   });
-  window.addEventListener('online', () => { S.tries = 0; connect(); });
+  window.addEventListener('online', () => { S.tries = 0; connect(); render(); });
+  window.addEventListener('offline', () => render());
   setInterval(() => { if (document.visibilityState === 'visible') { tx({ t: 'sync' }); } }, 5 * 60 * 1000);
   setInterval(() => { if (document.visibilityState === 'visible' && S.room) render(); }, 30000);
 
@@ -121,7 +139,10 @@
       S.session = { code: m.code, token: m.token }; ls.set('session', S.session); S.busy = false; S.notice = '';
     } else if (m.t === 'room') {
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
-      S.room = m.room; if (m.room.theme) applyTheme(m.room.theme); render(); checkHearts();
+      const first = S.stale || !S.room; S.stale = false;
+      S.room = m.room; if (m.room.theme) applyTheme(m.room.theme);
+      if (first) flushOutbox();
+      syncPush(); saveCaches(); render(); checkHearts();
     } else if (m.t === 'chat') {
       if (m.prepend) {
         const ids = new Set(S.chat.messages.map((x) => x.id));
@@ -131,16 +152,29 @@
         const live = S.chat.messages; const ids = new Set(m.messages.map((x) => x.id));
         S.chat.messages = [...m.messages, ...live.filter((x) => !ids.has(x.id))];
       }
-      S.chat.hasMore = m.hasMore; S.chat.loaded = true; S.chat.loading = false; render();
+      S.chat.messages = S.chat.messages.filter((x) => !x.pending || S.outbox.some((o) => o.cid === x.cid));
+      S.chat.hasMore = m.hasMore; S.chat.loaded = true; S.chat.loading = false;
+      if (S.chat.jump) continueJump();
+      if (view() === 'chat' || S.mini) tx({ t: 'chat.seen', upTo: lastId() });
+      saveCaches(); render();
     } else if (m.t === 'chat.msg') {
+      if (m.message.cid) { S.outbox = S.outbox.filter((o) => o.cid !== m.message.cid); ls.set('outbox', S.outbox); S.chat.messages = S.chat.messages.filter((x) => x.cid !== m.message.cid || !x.pending); }
       if (!S.chat.messages.some((x) => x.id === m.message.id)) S.chat.messages.push(m.message);
-      if (view() === 'chat' || S.mini) { tx({ t: 'chat.seen' }); S.chat.stickBottom = true; }
-      render();
+      if ((view() === 'chat' || S.mini) && document.visibilityState === 'visible') { tx({ t: 'chat.seen', upTo: m.message.id }); S.chat.stickBottom = true; }
+      saveCaches(); render();
+    } else if (m.t === 'chat.upd') {
+      const u = m.message;
+      S.chat.messages = S.chat.messages.map((x) => (x.id === u.id ? u : (u.del && x.re && x.re.id === u.id ? { ...x, re: { id: u.id, slot: x.re.slot, del: true } } : x)));
+      if (u.del && S.replyTo && S.replyTo.id === u.id) S.replyTo = null;
+      if (S.search && S.search.results) S.search.results = S.search.results.filter((x) => !(u.del && x.id === u.id));
+      saveCaches(); render();
+    } else if (m.t === 'chat.found') {
+      if (S.search && (S.search.kind || null) === (m.kind || null) && (m.kind || S.search.q.trim() === m.q)) { S.search.results = m.results; S.search.loading = false; render(); }
     } else if (m.t === 'typing') {
       S.partnerTyping = !!m.on; render();
     } else if (m.t === 'gone') {
       S.partnerTyping = false;
-      S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.chat = emptyChat();
+      S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.stale = false; S.chat = emptyChat(); clearCaches();
       S.notice = 'That room is not available any more. You can start a fresh one.'; render();
     } else if (m.t === 'err') {
       S.busy = false; toast(m.msg); render();
@@ -273,7 +307,7 @@
         h('div', { style: 'display:flex' }, avatar(r.me), p ? h('div', { style: 'margin-left:-14px' }, avatar(p)) : null),
         h('div', { class: 'who' },
           h('b', null, p ? r.me.name + ' & ' + p.name : r.me.name + ' & …'),
-          h('span', { class: 'muted small' }, !p ? 'Waiting for your person' : p.online ? p.name + ' is here now 💚' : p.name + ' was here ' + ago(p.lastSeen)))),
+          !p ? h('span', { class: 'muted small' }, 'Waiting for your person') : h('span', { class: 'presence' + (p.online ? ' on' : '') }, h('i'), p.online ? p.name + ' is here now' : p.name + ' was here ' + ago(p.lastSeen)))),
       h('button', { class: 'iconbtn', 'aria-label': 'Settings', onclick: () => { S.sheet = 'settings'; render(); } }, '⚙️'));
   }
 
@@ -301,6 +335,8 @@
           d.streak > 0 ? h('span', { class: 'streak' }, '🔥 ' + d.streak + (d.streak === 1 ? ' day' : ' days')) : null),
         h('div', { class: 'q' }, d.q),
         h('div', { class: 'muted small' }, dailyMsg)),
+      streakCard(r),
+      setupCard(r),
       h('button', { class: 'chat-entry games-entry', onclick: () => go('games') },
         h('span', { class: 'e' }, '🎮'),
         h('span', { class: 'grow' }, h('b', null, 'Games'), h('span', { class: 'muted small' }, turns ? turns + (turns === 1 ? ' game is' : ' games are') + ' waiting on you' : '15 games to play together')),
@@ -309,7 +345,118 @@
       h('h2', null, 'Just us'),
       h('div', { class: 'grid2' }, cozyTiles(r).map((t) => h('button', { class: 'tile cozy-' + t.v, onclick: t.on || (() => go(t.v)) },
         t.b ? h('span', { class: 'badge' }, t.b) : null, h('span', { class: 'e' }, t.e), h('b', null, t.t), h('span', { class: 'd' }, t.d)))),
-      installHint(), tabbar(r));
+      tabbar(r));
+  }
+  function streakCard(r) {
+    const d = r.daily; const p = r.partner;
+    const n = d.streak || 0, best = Math.max(d.bestStreak || 0, n);
+    let sub;
+    if (d.streakToday) sub = 'You both answered today ✓ See you tomorrow!';
+    else if (d.mine && !d.partnerLocked) sub = 'Waiting for ' + p.name + ' to answer today';
+    else if (!d.mine && d.partnerLocked) sub = p.name + ' answered. Your turn to keep it going!';
+    else sub = n ? 'Answer today’s question together to keep it going' : 'Answer the daily question together to start one';
+    return h('button', { class: 'streak-card' + (n ? ' lit' : ''), onclick: () => go('daily') },
+      h('span', { class: 'flame' }, n ? '🔥' : '🕯️'),
+      h('span', { class: 'grow' }, h('b', null, n ? n + '-day streak' : 'No streak yet'), h('span', { class: 'muted small' }, sub)),
+      best > 1 ? h('span', { class: 'best' }, h('small', null, 'Best'), String(best)) : null);
+  }
+  // ----- install + notifications set-up -----
+  const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSamsung = () => /SamsungBrowser/i.test(navigator.userAgent);
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const snoozed = (k) => Date.now() < ls.get('snooze.' + k, 0);
+  const snooze = (k, days) => { ls.set('snooze.' + k, Date.now() + days * 86400e3); render(); };
+  function setupCard(r) {
+    if (!isStandalone() && !snoozed('install')) {
+      return h('div', { class: 'setup-card' },
+        h('div', { class: 'row' }, h('span', { class: 'e' }, '📲'), h('div', { class: 'grow' }, h('b', null, 'Add Our Room to your home screen'),
+          h('span', { class: 'muted small' }, 'Opens like a real app, faster and full screen' + (isIOS() ? ', and it’s needed for notifications on iPhone.' : '. Notifications work best from there too.')))),
+        h('div', { class: 'row' },
+          S.installEvt ? h('button', { class: 'btn primary small', onclick: doInstall }, 'Install') : h('button', { class: 'btn primary small', onclick: () => { S.sheet = 'install'; render(); } }, 'Show me how'),
+          h('button', { class: 'btn ghost small', onclick: () => snooze('install', 7) }, 'Not now')));
+    }
+    if (r.push && r.push.available && pushSupported() && S.pushLocal === false && !snoozed('push') && Notification.permission !== 'denied') {
+      return h('div', { class: 'setup-card' },
+        h('div', { class: 'row' }, h('span', { class: 'e' }, '🔔'), h('div', { class: 'grow' }, h('b', null, 'Know when ' + r.partner.name + ' messages you'),
+          h('span', { class: 'muted small' }, 'Get a notification for messages, hearts, surprises and love notes, even when the app is closed.'))),
+        h('div', { class: 'row' }, h('button', { class: 'btn primary small', onclick: enablePush }, 'Turn on'), h('button', { class: 'btn ghost small', onclick: () => snooze('push', 7) }, 'Not now')));
+    }
+    return null;
+  }
+  async function doInstall() {
+    const e = S.installEvt; if (!e) { S.sheet = 'install'; render(); return; }
+    e.prompt(); const c = await e.userChoice.catch(() => null); S.installEvt = null;
+    if (c && c.outcome === 'accepted') toast('Installed 💞 Open it from your home screen');
+    render();
+  }
+  function installSheet() {
+    const close = () => { S.sheet = null; render(); };
+    const step = (n, t) => h('div', { class: 'row step' }, h('span', { class: 'n' }, String(n)), h('span', null, t));
+    let steps;
+    if (isIOS()) steps = [step(1, 'Open this page in Safari'), step(2, 'Tap the Share button (the square with an arrow ↑)'), step(3, 'Scroll down and tap “Add to Home Screen”, then “Add”'), step(4, 'Open Our Room from your home screen and turn on notifications')];
+    else if (isSamsung()) steps = [step(1, 'Tap the menu ☰ at the bottom right'), step(2, 'Tap “Add page to”, then “Home screen”'), step(3, 'Open Our Room from your home screen')];
+    else steps = [step(1, 'Open this page in Chrome'), step(2, 'Tap ⋮ at the top right'), step(3, 'Tap “Install app” or “Add to Home screen”'), step(4, 'Open Our Room from your home screen')];
+    return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
+      h('div', { class: 'sheet stack' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow' }, '📲 Add to home screen'), h('button', { class: 'iconbtn', onclick: close, 'aria-label': 'Close' }, '✕')),
+        S.installEvt ? h('button', { class: 'btn primary', onclick: doInstall }, 'Install Our Room') : null,
+        h('div', { class: 'stack', style: 'gap:10px' }, steps),
+        h('p', { class: 'muted small' }, 'On Samsung and other Android phones, notifications work best once Our Room is on your home screen. On iPhone they only work from the home screen app.')));
+  }
+  // web push: the server only pushes when none of your phones has the app on screen
+  const b64u = (s2) => { const p = '='.repeat((4 - (s2.length % 4)) % 4); const raw = atob((s2 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...raw].map((c) => c.charCodeAt(0))); };
+  async function swReg() { if (!('serviceWorker' in navigator)) return null; return navigator.serviceWorker.ready; }
+  async function postPush(path, body) {
+    const r = await fetch('/api/push/' + path, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j;
+  }
+  let pushChecked = false;
+  async function syncPush() {
+    if (!pushSupported()) { S.pushLocal = null; return; }
+    if (pushChecked || !S.session) return;
+    pushChecked = true;
+    try {
+      const reg = await swReg(); const sub = await reg.pushManager.getSubscription();
+      S.pushLocal = !!(sub && Notification.permission === 'granted');
+      // the server forgot this phone: quietly hand it the subscription again
+      if (S.pushLocal && S.room && S.room.push && S.room.push.available && !S.room.push.on) await postPush('subscribe', { sub: sub.toJSON() }).catch(() => {});
+    } catch { S.pushLocal = false; }
+    render();
+  }
+  async function enablePush() {
+    if (isIOS() && !isStandalone()) { S.sheet = 'install'; render(); return toast('On iPhone, add Our Room to your home screen first'); }
+    if (!pushSupported()) return toast('This browser can’t show notifications. Try Chrome or the home screen app');
+    try {
+      const { key } = await (await fetch('/api/push/key')).json();
+      if (!key) return toast('Notifications aren’t set up on the server yet');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { render(); return toast(perm === 'denied' ? 'Notifications are blocked. Allow them in your browser’s site settings' : 'Notifications not turned on'); }
+      const reg = await swReg();
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+      await postPush('subscribe', { sub: sub.toJSON() });
+      S.pushLocal = true; render(); toast('Notifications on 🔔');
+      postPush('test').catch(() => {});
+    } catch (e) { toast('Couldn’t turn on notifications: ' + (e.message || 'try again')); }
+  }
+  async function disablePush() {
+    try {
+      const reg = await swReg(); const sub = await reg.pushManager.getSubscription();
+      if (sub) { await postPush('unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+      S.pushLocal = false; render(); toast('Notifications off on this phone');
+    } catch { toast('Couldn’t turn them off. Try again'); }
+  }
+  function pushSettings(r) {
+    let body;
+    if (!r.push || !r.push.available) body = h('p', { class: 'muted small' }, 'Notifications aren’t switched on on the server yet.');
+    else if (!pushSupported()) body = h('p', { class: 'muted small' }, isIOS() ? 'On iPhone, add Our Room to your home screen first, then open it from there.' : 'This browser can’t show notifications. Try Chrome, or add Our Room to your home screen.');
+    else if (Notification.permission === 'denied') body = h('p', { class: 'muted small' }, 'Notifications are blocked for this site. Allow them in your browser settings (Site settings → Notifications), then come back.');
+    else if (S.pushLocal) body = [h('p', { class: 'muted small' }, '✅ On for this phone. You’ll get messages, hearts, surprises and love notes while the app is closed.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn soft small', onclick: () => postPush('test').then(() => toast('Test sent 🔔')).catch((e) => toast(e.message)) }, 'Send a test'), h('button', { class: 'btn ghost small', onclick: disablePush }, 'Turn off'))];
+    else body = [h('p', { class: 'muted small' }, 'Get alerted when ' + r.partner.name + ' sends a message, heart, surprise or love note, even when the app is closed.' + (isStandalone() ? '' : ' Works best once Our Room is on your home screen.')),
+      h('button', { class: 'btn primary', onclick: enablePush }, '🔔 Turn on notifications')];
+    return h('div', { class: 'card stack' }, h('b', null, '🔔 Notifications'), body);
   }
   function cozyTiles(r) {
     const g = r.pet; const n = r.notes; const w = r.watch;
@@ -326,10 +473,6 @@
     if (g.phase === 'ask' && g.iAmThinker && g.qs.length && g.qs[g.qs.length - 1].a == null) return 'Answer ' + p;
     if (g.phase === 'judge' && g.iAmThinker) return p + ' guessed';
     return null;
-  }
-  function installHint() {
-    if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) return null;
-    return h('button', { class: 'btn ghost', onclick: () => { S.sheet = 'settings'; render(); } }, '📲 Add Our Room to your home screen');
   }
   function sendHeart() {
     // no cooldown: every tap sends a heart
@@ -881,16 +1024,28 @@
     const date = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(d);
     return date + ' · ' + time;
   }
+  // text messages go through a small outbox: they show right away and send as soon as the connection is back
   function sendChat(id) {
     id = id || 'c-text';
     const text = draft(id); if (!text) return toast('Type a message first');
     S.chat.stickBottom = true;
     stopTyping();
-    act({ t: 'chat.send', text });
+    const o = { cid: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, at: Date.now() + S.skew };
+    if (S.replyTo) { o.replyTo = S.replyTo.id; o.re = S.replyTo; }
+    S.outbox.push(o); ls.set('outbox', S.outbox); S.replyTo = null;
+    S.chat.messages.push({ cid: o.cid, pending: true, slot: S.room.slot, text, at: o.at, re: o.re });
+    if (!tx({ t: 'chat.send', text, cid: o.cid, replyTo: o.replyTo })) toast('No connection. It will send when you’re back 📮');
     clearDraft(id);
     render();
     const el = $(id); if (el) el.focus();
   }
+  function flushOutbox() {
+    for (const o of S.outbox) {
+      if (!S.chat.messages.some((x) => x.cid === o.cid)) S.chat.messages.push({ cid: o.cid, pending: true, slot: S.room.slot, text: o.text, at: o.at, re: o.re });
+      tx({ t: 'chat.send', text: o.text, cid: o.cid, replyTo: o.replyTo });
+    }
+  }
+  function takeReply() { const r = S.replyTo; S.replyTo = null; return r ? r.id : undefined; }
 
   // ---- photos + voice notes: bytes go over HTTP (stored in the database), the chat message just points at them ----
   const MEDIA = new Map(); // id -> { url, err }
@@ -934,7 +1089,7 @@
       try {
         const blob = await compressImage(f);
         const id = await upload(blob, 'image/jpeg');
-        S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id });
+        S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, replyTo: takeReply() });
       } catch (e) { toast(e.message === 'bad image' ? 'Couldn’t read that photo. Try a JPG or PNG' : e.message); }
       S.sending = null; render();
     };
@@ -966,7 +1121,7 @@
       if (REC.cancel) return;
       if (dur < 0.7 || !blob.size) return toast('Hold on a little longer to record');
       S.sending = 'voice'; render();
-      try { const id = await upload(blob, type); S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, dur: Math.round(dur * 10) / 10 }); }
+      try { const id = await upload(blob, type); S.chat.stickBottom = true; act({ t: 'chat.send', mediaId: id, dur: Math.round(dur * 10) / 10, replyTo: takeReply() }); }
       catch (e) { toast(e.message); }
       S.sending = null; render();
     };
@@ -1009,10 +1164,71 @@
     }
     return m.text;
   }
+  // ----- reactions, replies, unsend, seen marks -----
+  const REACTS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+  const snippet = (m) => (m.kind === 'image' ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice note' : String(m.text || '').slice(0, 120));
+  function tick(r, m) {
+    if (m.pending) return h('span', { class: 'tick wait', title: 'Waiting to send' }, '🕓');
+    const c = r.chat || {};
+    if (m.id <= (c.partnerRead || 0)) return h('span', { class: 'tick seen', title: 'Seen' }, '✓✓');
+    if (m.id <= (c.partnerDelivered || 0)) return h('span', { class: 'tick', title: 'Delivered' }, '✓✓');
+    return h('span', { class: 'tick', title: 'Sent' }, '✓');
+  }
+  function lastMineStatus(r, list) {
+    const mine = list.filter((m) => m.slot === r.slot && !m.del);
+    const last = mine[mine.length - 1]; if (!last) return null;
+    if (list.slice(list.indexOf(last) + 1).some((m) => m.slot !== r.slot)) return null; // they already answered
+    const c = r.chat || {};
+    const t = last.pending ? (S.conn === 'online' && navigator.onLine !== false ? 'Sending…' : 'Waiting for connection…') : last.id <= (c.partnerRead || 0) ? 'Seen' : last.id <= (c.partnerDelivered || 0) ? 'Delivered' : 'Sent';
+    return h('div', { class: 'seen-line' + (t === 'Seen' ? ' on' : '') }, t);
+  }
+  function quote(r, re) {
+    const who = re.slot === r.slot ? r.me : r.partner;
+    return h('button', { class: 'quote', style: '--c:' + who.color, onclick: (e) => { e.stopPropagation(); jumpTo(re.id); } },
+      h('b', null, who.name), h('span', null, re.del ? '🚫 Message unsent' : re.kind === 'image' ? '📷 Photo' : re.kind === 'voice' ? '🎤 Voice note' : re.text));
+  }
+  function msgMenu(r, m) {
+    const mine = m.slot === r.slot; const myRx = m.rx && m.rx[r.slot];
+    return h('div', { class: 'msg-menu pop' + (mine ? ' me' : '') },
+      h('div', { class: 'rx-pick' }, REACTS.map((e) => h('button', { class: myRx === e ? 'sel' : '', 'aria-label': 'React ' + e, onclick: (ev) => { ev.stopPropagation(); S.menu = null; act({ t: 'chat.react', id: m.id, e }); render(); } }, e))),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn soft small', onclick: (ev) => { ev.stopPropagation(); S.menu = null; S.replyTo = { id: m.id, slot: m.slot, text: snippet(m), kind: m.kind || null }; render(); const el = $(S.mini ? 'm-text' : 'c-text'); if (el) el.focus(); } }, '↩ Reply'),
+        !m.kind ? h('button', { class: 'btn soft small', onclick: (ev) => { ev.stopPropagation(); S.menu = null; copy(m.text, 'Copied'); render(); } }, 'Copy') : null,
+        mine ? h('button', { class: 'btn bad small', onclick: (ev) => { ev.stopPropagation(); if (!confirm('Unsend this ' + (m.kind === 'image' ? 'photo' : m.kind === 'voice' ? 'voice note' : 'message') + '? It disappears for both of you.')) return; S.menu = null; act({ t: 'chat.unsend', id: m.id }); } }, 'Unsend') : null));
+  }
   function bubble(r, m) {
     const mine = m.slot === r.slot; const who = mine ? r.me : r.partner;
-    return h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : ''), style: '--c:' + who.color },
-      h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at)), msgBody(m));
+    if (m.del) return h('div', { class: 'msg' + (mine ? ' me' : ' them'), 'data-mid': String(m.id) }, h('div', { class: 'bubble gone' + (mine ? ' me' : ' them'), style: '--c:' + who.color }, '🚫 ' + (mine ? 'You unsent a message' : who.name + ' unsent a message')));
+    const rx = m.rx ? Object.entries(m.rx) : [];
+    const open = S.menu === m.id && !m.pending;
+    const tap = (e) => { if (m.pending || e.target.closest('img,button,a,.voice')) return; S.menu = S.menu === m.id ? null : m.id; render(); };
+    return h('div', { class: 'msg' + (mine ? ' me' : ' them') + (rx.length ? ' has-rx' : ''), 'data-mid': m.id ? String(m.id) : null },
+      h('div', { class: 'bubble' + (mine ? ' me' : ' them') + (m.kind ? ' media' : '') + (m.pending ? ' pending' : '') + (open ? ' picked' : '') + (S.flash === m.id ? ' flash' : ''), style: '--c:' + who.color, onclick: tap },
+        h('div', { class: 'meta' }, who.emoji + ' ' + who.name + ' · ' + fmtChatTime(m.at), mine ? tick(r, m) : null),
+        m.re ? quote(r, m.re) : null,
+        msgBody(m)),
+      rx.length ? h('button', { class: 'rx', 'aria-label': 'Reactions', onclick: () => { S.menu = m.id; render(); } }, rx.length === 2 && rx[0][1] === rx[1][1] ? rx[0][1] + ' 2' : rx.map(([, e]) => e).join(' ')) : null,
+      open ? msgMenu(r, m) : null);
+  }
+  const chatList = (r, msgs) => [msgs.map((m) => bubble(r, m)), lastMineStatus(r, msgs)];
+  // jump to a quoted / searched message, loading older history until it shows up
+  function jumpTo(id) {
+    if (!id) return;
+    S.search = null;
+    if (view() !== 'chat') { S.mini = false; go('chat'); }
+    S.chat.jump = id; S.chat.jumpTries = 0; continueJump(); render();
+  }
+  function continueJump() {
+    const id = S.chat.jump;
+    if (S.chat.messages.some((x) => x.id === id)) {
+      S.chat.jump = null; S.flash = id;
+      setTimeout(() => { const el = document.querySelector('#chat-list [data-mid="' + id + '"]'); if (el) el.scrollIntoView({ block: 'center' }); }, 60);
+      setTimeout(() => { if (S.flash === id) { S.flash = null; render(); } }, 1800);
+      return;
+    }
+    if (!S.chat.loaded || S.chat.loading) return;
+    if (!S.chat.hasMore || S.chat.jumpTries++ > 15 || !S.chat.messages.length) { S.chat.jump = null; toast('Couldn’t find that message'); return; }
+    S.chat.loading = true; tx({ t: 'chat.load', before: S.chat.messages[0].id });
   }
   const draftShown = {};
   function composer(r, id) {
@@ -1024,11 +1240,15 @@
         h('div', { class: 'recbar grow' }, h('span', { class: 'rdot' }), 'Recording ' + fmtDur(s) + ' / 1:00'),
         h('button', { class: 'btn primary small', 'aria-label': 'Send voice note', onclick: () => stopVoice(false) }, 'Send 🎤'));
     }
-    return h('div', { class: 'chat-compose' },
+    const rp = S.replyTo;
+    return h('div', { class: 'compose-wrap' }, rp ? h('div', { class: 'reply-bar' },
+      h('div', { class: 'grow' }, h('b', null, '↩ Replying to ' + (rp.slot === r.slot ? 'yourself' : r.partner.name)), h('span', { class: 'muted small' }, rp.text)),
+      h('button', { class: 'iconbtn sm', 'aria-label': 'Cancel reply', onclick: () => { S.replyTo = null; render(); } }, '✕')) : null,
+      h('div', { class: 'chat-compose' },
       h('button', { class: 'iconbtn att', 'aria-label': 'Send a photo', disabled: !!S.sending, onclick: pickPhoto }, '📷'),
       field(id, { multiline: true, placeholder: S.sending ? 'Sending ' + S.sending + '…' : 'Message ' + r.partner.name + '…', max: 800, cls: 'chat-input', onEnter: () => sendChat(id), oninput: (v) => { typing(!!v.trim()); if (!v.trim() !== !draftShown[id]) render(); } }),
       draft(id) ? h('button', { class: 'btn primary small', onclick: () => sendChat(id), 'aria-label': 'Send' }, 'Send')
-        : h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤'));
+        : h('button', { class: 'iconbtn att mic', 'aria-label': 'Record a voice note', disabled: !!S.sending, onclick: startVoice }, '🎤')));
   }
   const typingLine = (p) => S.partnerTyping ? h('div', { class: 'bubble them typing-line pop', style: '--c:' + p.color, role: 'status' }, h('span', { class: 'tdots' }, h('i'), h('i'), h('i')), p.name + ' is typing…') : null;
   function chat(r) {
@@ -1038,16 +1258,62 @@
       S.chat.loading = true;
       tx({ t: 'chat.load', before: S.chat.messages[0].id });
     };
+    if (S.search) return h('div', { class: 'chat-screen' }, chatHead(r), searchPanel(r));
     return h('div', { class: 'chat-screen' },
-      back('Chat'),
-      h('div', { class: 'chat-list', id: 'chat-list', onscroll: (e) => { if (e.target.scrollTop < 64) loadOlder(); } },
+      chatHead(r),
+      h('div', { class: 'chat-list', id: 'chat-list', onscroll: (e) => { if (e.target.scrollTop < 64 && !S.chat.jump) loadOlder(); } },
         S.chat.loading && S.chat.hasMore ? h('p', { class: 'muted small center' }, 'Loading earlier messages…') : null,
         S.chat.hasMore && !S.chat.loading ? h('button', { class: 'btn ghost small', style: 'width:auto;margin:0 auto', onclick: loadOlder }, 'Load earlier') : null,
         !S.chat.loaded && S.chat.loading ? h('p', { class: 'wait' }, 'Opening your chat…') : null,
         S.chat.loaded && !S.chat.messages.length ? h('p', { class: 'muted center', style: 'margin:auto' }, 'No messages yet. Say hi 💌') : null,
-        S.chat.messages.map((m) => bubble(r, m)),
+        chatList(r, S.chat.messages),
         typingLine(p)),
       composer(r, 'c-text'));
+  }
+  function presence(p) {
+    if (p.online) return h('span', { class: 'presence on' }, h('i'), 'Online now');
+    return h('span', { class: 'presence' }, h('i'), 'Last seen ' + ago(p.lastSeen));
+  }
+  function chatHead(r) {
+    const p = r.partner;
+    return h('div', { class: 'top chat-head' },
+      h('button', { class: 'iconbtn', 'aria-label': 'Back', onclick: () => { if (S.search) { S.search = null; render(); } else go('home'); } }, '←'),
+      avatar(p, 'sm'),
+      h('div', { class: 'who grow' }, h('b', null, p.name), S.partnerTyping ? h('span', { class: 'presence on' }, h('i'), 'typing…') : presence(p)),
+      h('button', { class: 'iconbtn' + (S.search ? ' on' : ''), 'aria-label': 'Search the chat', onclick: () => { S.search = S.search ? null : { q: '', kind: null, results: null, loading: false }; S.draft['s-q'] = ''; S.menu = null; render(); if (S.search) setTimeout(() => { const el = $('s-q'); if (el) el.focus(); }, 30); } }, '🔍'));
+  }
+  // ----- search -----
+  let searchT = null;
+  function runSearch() {
+    const s2 = S.search; if (!s2) return;
+    clearTimeout(searchT);
+    if (!s2.kind && s2.q.trim().length < 2) { s2.results = null; s2.loading = false; render(); return; }
+    s2.loading = true;
+    searchT = setTimeout(() => tx({ t: 'chat.search', q: s2.q.trim(), kind: s2.kind }), s2.kind ? 0 : 250);
+  }
+  function hilite(text, q) {
+    const i = text.toLowerCase().indexOf(q.toLowerCase()); if (!q || i < 0) return text.slice(0, 160);
+    const start = Math.max(0, i - 40);
+    return [start ? '…' : '', text.slice(start, i), h('mark', null, text.slice(i, i + q.length)), text.slice(i + q.length, i + q.length + 100)];
+  }
+  function searchPanel(r) {
+    const s2 = S.search;
+    const chip = (k, label) => h('button', { class: 'theme-chip' + ((s2.kind || null) === k ? ' sel' : ''), onclick: () => { s2.kind = k; s2.results = null; runSearch(); render(); } }, label);
+    const res = s2.results;
+    const who = (m) => (m.slot === r.slot ? r.me : r.partner);
+    let body;
+    if (s2.loading && !res) body = h('p', { class: 'wait' }, 'Searching…');
+    else if (!res) body = h('p', { class: 'muted center small' }, 'Type at least 2 letters to search your messages.');
+    else if (!res.length) body = h('p', { class: 'muted center' }, s2.kind === 'image' ? 'No photos yet 📷' : s2.kind === 'voice' ? 'No voice notes yet 🎤' : 'Nothing found for “' + s2.q.trim() + '”');
+    else if (s2.kind === 'image') body = h('div', { class: 'photo-grid' }, res.map((m) => { const u = mediaUrl(m.mediaId); return u ? h('img', { src: u, alt: 'photo from ' + fmtChatTime(m.at), onclick: () => { S.viewer = u; render(); } }) : h('div', { class: 'ph' }, '…'); }));
+    else body = h('div', { class: 'stack', style: 'gap:8px' }, res.map((m) => h('div', { class: 'found', style: '--c:' + who(m).color, onclick: (e) => { if (!e.target.closest('button')) jumpTo(m.id); } },
+      h('div', { class: 'meta' }, who(m).emoji + ' ' + who(m).name + ' · ' + fmtChatTime(m.at)),
+      s2.kind === 'voice' ? msgBody(m) : h('div', null, hilite(m.text, s2.q.trim())))));
+    return h('div', { class: 'chat-list search' },
+      s2.kind ? null : field('s-q', { placeholder: 'Search messages…', max: 60, enter: 'search', oninput: (v) => { s2.q = v; runSearch(); } }),
+      h('div', { class: 'themes' }, chip(null, '💬 Messages'), chip('image', '📷 Photos'), chip('voice', '🎤 Voice notes')),
+      res && res.length >= 60 ? h('p', { class: 'muted small center' }, 'Showing the newest 60') : null,
+      body);
   }
   // ---- small chat panel that floats over games, so you can talk while you play ----
   const MINI_VIEWS = () => [...GAME_VIEWS, 'watch', 'pet'];
@@ -1064,7 +1330,7 @@
         h('button', { class: 'iconbtn sm', 'aria-label': 'Close chat', onclick: closeMini }, '✕')),
       h('div', { class: 'mini-list', id: 'mini-list' },
         !S.chat.loaded ? h('p', { class: 'wait small' }, 'Opening chat…') : (!msgs.length ? h('p', { class: 'muted small center' }, 'No messages yet. Say hi 💌') : null),
-        msgs.map((m) => bubble(r, m)), typingLine(r.partner)),
+        chatList(r, msgs), typingLine(r.partner)),
       composer(r, 'm-text'));
   }
   function viewer() {
@@ -1232,14 +1498,15 @@
         h('div', { class: 'picker' }, EMOJIS.map((e) => h('button', { class: e === d.emoji ? 'sel' : '', onclick: () => { d.emoji = e; render(); } }, e))),
         h('div', { class: 'colors' }, COLORS.map((c) => h('button', { class: c === d.color ? 'sel' : '', style: '--c:' + c, 'aria-label': 'colour ' + c, onclick: () => { d.color = c; render(); } }))),
         h('button', { class: 'btn primary', onclick: () => { act({ t: 'profile', name: (S.draft['s-name'] || d.name || '').trim() || me.name, emoji: d.emoji, color: d.color }); ls.set('profile', { ...d }); close(); toast('Saved ✨'); } }, 'Save'),
+        pushSettings(r),
         themePicker(r),
         h('div', { class: 'card stack' }, h('b', null, 'Room code'), h('div', { class: 'codebox' }, [...r.code].map((c) => h('span', null, c))),
           h('button', { class: 'btn soft', onclick: () => share(r.code) }, 'Share invite link')),
         standalone ? h('p', { class: 'muted small center' }, '✅ Installed on this phone') : h('div', { class: 'card stack' }, h('b', null, '📲 Put it on your home screen'),
-          S.installEvt ? h('button', { class: 'btn primary', onclick: async () => { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; render(); } }, 'Install app') : null,
+          S.installEvt ? h('button', { class: 'btn primary', onclick: doInstall }, 'Install app') : null,
           h('p', { class: 'muted small' }, 'iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'),
           h('p', { class: 'muted small' }, 'Android: open it in Chrome, tap ⋮ then “Install app” (or “Add to Home screen”).')),
-        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. You can rejoin with the code.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
+        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. You can rejoin with the code.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); clearCaches(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
   }
 
   // ---------- render with a tiny DOM "morph" so typing/scroll/focus never get disturbed ----------
@@ -1264,6 +1531,14 @@
     const v = view();
     return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml }[v] || home)(r);
   }
+  function connBanner() {
+    if (!(S.session || S.room)) return null;
+    if (navigator.onLine === false) return h('div', { class: 'conn off', role: 'status' }, '📴 You’re offline. Messages will send when you’re back.');
+    if (S.conn === 'online' && !S.stale) return null;
+    if (S.stale && S.conn !== 'online') return h('div', { class: 'conn wake', role: 'status' }, h('span', { class: 'spin sm' }), S.tries > 1 ? ' Waking up the room… the first open after a quiet spell can take up to a minute ☕' : ' Connecting…');
+    if (S.stale) return h('div', { class: 'conn wake', role: 'status' }, h('span', { class: 'spin sm' }), ' Catching up…');
+    return h('div', { class: 'conn', role: 'status' }, '⚠️ Connection lost. Reconnecting…' + (S.tries > 2 ? ' (the server may be waking up ☕)' : ''));
+  }
   // popup on every other screen: top of the page, tap to open the chat
   function renderTypingPop() {
     const show = !!(S.partnerTyping && S.room && S.room.partner && view() !== 'chat' && !S.mini && !S.sheet);
@@ -1284,8 +1559,8 @@
     const live = S.room && S.room.partner && S.session;
     const mini = $('mini-list');
     const miniWas = mini ? mini.scrollHeight - mini.scrollTop - mini.clientHeight < 80 : true;
-    const wrap = h('div', null, S.conn === 'offline' && (S.session || S.room) ? h('div', { class: 'conn' }, S.tries > 2 ? 'Reconnecting… the server may be waking up ☕' : 'Reconnecting…') : null, screen(),
-      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, viewer());
+    const wrap = h('div', null, connBanner(), S.update ? h('button', { class: 'update-pill', onclick: () => location.reload() }, '✨ New version ready. Tap to refresh') : null, screen(),
+      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
     renderTypingPop(); renderSurprise();
@@ -1303,8 +1578,22 @@
     afterRender();
   }
 
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; render(); });
+  window.addEventListener('appinstalled', () => { S.installEvt = null; if (S.sheet === 'install') S.sheet = null; render(); });
+  const bootAt = Date.now();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const d = e.data || {};
+      if (d.t === 'update') {
+        // a newer app was downloaded in the background: reload right away if we just opened, otherwise offer it
+        const busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.nodeName);
+        if (Date.now() - bootAt < 4000 && !busy && !sessionStorage.getItem('ourroom.reloaded')) { sessionStorage.setItem('ourroom.reloaded', '1'); location.reload(); }
+        else { S.update = true; render(); }
+      }
+      if (d.t === 'open' && d.url) { const hsh = String(d.url).split('#')[1]; if (hsh && VIEWS.includes(hsh)) go(hsh); }
+    });
+  }
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   // pre-fill the name box from the last time
   S.draft['w-name'] = S.profile.name || '';
