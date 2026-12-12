@@ -210,12 +210,16 @@ function createApp(opts = {}) {
       const rm = rooms[ctx.code]; if (!rm) return err('Room not found');
       if (limited('transfer:' + rm.code + ctx.slot, 10, 600e3)) return err('Lots of codes! Wait a few minutes.');
       pruneTransfers();
-      const tok = rm.members[ctx.slot].token;
+      const forPartner = msg.forPartner === true; // make a code for your person's slot (e.g. they signed out everywhere)
+      const otherSlot = ctx.slot === 'a' ? 'b' : 'a';
+      const target = forPartner ? rm.members[otherSlot] : rm.members[ctx.slot];
+      if (!target) return err("Your partner hasn't joined this room yet.");
+      const tok = target.token;
       for (const [k, v] of transfers) if (v.code === rm.code && v.token === tok) transfers.delete(k); // one live code per person
       let tc = '';
       do { tc = ''; for (let i = 0; i < 6; i++) tc += TRANSFER_CHARS[crypto.randomInt(TRANSFER_CHARS.length)]; } while (transfers.has(tc));
       transfers.set(tc, { code: rm.code, token: tok, expiresAt: Date.now() + TRANSFER_TTL });
-      return send(ws, { t: 'transfer_code', transferCode: tc, expiresInSec: 600 });
+      return send(ws, forPartner ? { t: 'transfer_code', transferCode: tc, expiresInSec: 600, forPartner: true, targetName: target.name } : { t: 'transfer_code', transferCode: tc, expiresInSec: 600 });
     }
 
     if (msg.t === 'claim_transfer') { // another device / the installed app signs into the existing slot with that code
