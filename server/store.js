@@ -5,12 +5,14 @@
 const fs = require('fs');
 const path = require('path');
 
+const { toMs } = require('../public/tz.js');
+
 const CHAT_PAGE = 200;
 
 // Chat messages can be text, an image or a voice note. Media bytes live in their own table
 // (Postgres) so they survive restarts on hosts with a wiped disk.
 function mapMsg(row) {
-  const m = { id: Number(row.id), slot: row.slot, text: row.text != null ? row.text : (row.body || ''), at: Number(row.at) };
+  const m = { id: Number(row.id), slot: row.slot, text: row.text != null ? row.text : (row.body || ''), at: toMs(row.at) };
   if (row.kind) { m.kind = row.kind; const mid = row.media_id != null ? row.media_id : row.mediaId; if (mid != null) m.mediaId = Number(mid); if (row.dur != null) m.dur = Number(row.dur); }
   // extra: { re: quoted reply snapshot, rx: { a: emoji, b: emoji }, del: unsent-at }
   const x = row.extra || null;
@@ -269,4 +271,4 @@ function createStore() {
   return fileStore(process.env.DATA_DIR || path.join(__dirname, '..', 'data'));
 }
 
-module.exports = { createStore, fileStore, pgStore, CHAT_PAGE, MEDIA_MAX_BYTES };
+module.exports = { createStore, fileStore, pgStore, mapMsg, CHAT_PAGE, MEDIA_MAX_BYTES };

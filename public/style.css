@@ -757,3 +757,12 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .rv-rare .reveal .acard.big{box-shadow:0 0 18px rgba(120,180,255,.7)}
 .acard .cnt{top:28px;right:9px}
 .acard .who2{bottom:34px;right:8px}
+
+/* ---------- time zone picker ---------- */
+.tz-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto;padding-right:2px}
+.tz-group{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:10px 2px 2px}
+.tz-row{display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.06);border:2px solid transparent;min-height:44px}
+.tz-row.sel{border-color:var(--accent);background:rgba(255,138,122,.18)}
+.tz-row b{display:block;font-size:15px}
+.tz-sub{display:block}
+.tz-time{font-variant-numeric:tabular-nums;font-weight:600;font-size:14px;white-space:nowrap}

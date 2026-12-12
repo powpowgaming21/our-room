@@ -1,8 +1,8 @@
 // Service worker: opens the app instantly from cache (then refreshes it in the background),
 // shows push notifications, and never caches anything private (live connection, photos, voice notes).
-const CACHE = 'our-room-v13';
+const CACHE = 'our-room-v14';
 const STICKERS = ['love-you', 'miss-you', 'hug', 'kiss', 'heart-eyes', 'big-heart', 'good-morning', 'good-night', 'thinking-of-you', 'coffee', 'sorry', 'yay', 'hmph', 'call-me', 'counting-days', 'lol'];
-const SHELL = ['/', '/animals.js', '/app.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', ...STICKERS.map((k) => '/stickers/' + k + '.svg')];
+const SHELL = ['/', '/tz.js', '/animals.js', '/app.js', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', ...STICKERS.map((k) => '/stickers/' + k + '.svg')];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

@@ -30,6 +30,11 @@
     del(k) { try { localStorage.removeItem('ourroom.' + k); } catch {} },
   };
 
+  // ---------- time zone ----------
+  // Your own choice ('auto' = this device's zone). The server copy wins; localStorage covers the moments before the room loads.
+  const T = window.OurTime;
+  const tzPref = () => (S.room && S.room.me && S.room.me.tz) || ls.get('tz', 'auto');
+
   // ---------- state ----------
   const S = {
     conn: 'connecting', room: null, session: ls.get('session', null),
@@ -154,6 +159,7 @@
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
       const first = S.stale || !S.room; S.stale = false;
       S.room = m.room; if (m.room.theme) applyTheme(m.room.theme);
+      if (m.room.me && m.room.me.tz && m.room.me.tz !== ls.get('tz', 'auto')) ls.set('tz', m.room.me.tz); // your choice follows you to every phone
       if (first) flushOutbox();
       syncPush(); saveCaches(); render(); checkHearts();
     } else if (m.t === 'chat') {
@@ -228,6 +234,8 @@
     if (s < 86400) { const x = Math.round(s / 3600); return x + (x === 1 ? ' hour ago' : ' hours ago'); }
     const d = Math.round(s / 86400); return d + (d === 1 ? ' day ago' : ' days ago');
   }
+  // 'Last seen': relative for the last day, then the real date and time in your time zone
+  function seenAt(ts) { return (Date.now() + S.skew - T.toMs(ts)) < 86400000 ? ago(ts) : T.fmtChatTime(ts, Date.now() + S.skew, tzPref()).replace(/^Yesterday · /, 'yesterday at ').replace(/ · /, ' at '); }
   // profile picture if they have one (loaded with the room's secret headers), otherwise their emoji
   function picOf(p) { return p && p.pic ? mediaUrl(p.pic) : null; }
   const avatar = (p, cls) => { const u = picOf(p); return h('div', { class: 'av ' + (cls || '') + (u ? ' haspic' : ''), style: '--c:' + p.color }, u ? h('img', { src: u, alt: p.name, draggable: 'false' }) : p.emoji, p.online === undefined ? null : h('i', { class: 'dot' + (p.online ? ' on' : '') })); };
@@ -328,7 +336,7 @@
         h('div', { style: 'display:flex' }, avatar(r.me), p ? h('div', { style: 'margin-left:-14px' }, avatar(p)) : null),
         h('div', { class: 'who' },
           h('b', null, p ? r.me.name + ' & ' + p.name : r.me.name + ' & …'),
-          !p ? h('span', { class: 'muted small' }, 'Waiting for your person') : h('span', { class: 'presence' + (p.online ? ' on' : '') }, h('i'), p.online ? p.name + ' is here now' : p.name + ' was here ' + ago(p.lastSeen)))),
+          !p ? h('span', { class: 'muted small' }, 'Waiting for your person') : h('span', { class: 'presence' + (p.online ? ' on' : '') }, h('i'), p.online ? p.name + ' is here now' : p.name + ' was here ' + seenAt(p.lastSeen)))),
       h('button', { class: 'iconbtn', 'aria-label': 'Settings', onclick: () => { S.sheet = 'settings'; render(); } }, '⚙️'));
   }
 
@@ -1145,15 +1153,7 @@
   }
 
   // ----- chat -----
-  function fmtChatTime(ts) {
-    const d = new Date(ts);
-    const nowEt = new Date(Date.now() + S.skew);
-    const day = (x) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x);
-    const time = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(d);
-    if (day(d) === day(nowEt)) return time;
-    const date = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(d);
-    return date + ' · ' + time;
-  }
+  function fmtChatTime(ts) { return T.fmtChatTime(ts, Date.now() + S.skew, tzPref()); }
   // text messages go through a small outbox: they show right away and send as soon as the connection is back
   function sendChat(id) {
     id = id || 'c-text';
@@ -1492,7 +1492,7 @@
   }
   function presence(p) {
     if (p.online) return h('span', { class: 'presence on' }, h('i'), 'Online now');
-    return h('span', { class: 'presence' }, h('i'), 'Last seen ' + ago(p.lastSeen));
+    return h('span', { class: 'presence' }, h('i'), 'Last seen ' + seenAt(p.lastSeen));
   }
   function chatHead(r) {
     const p = r.partner;
@@ -1762,14 +1762,14 @@
   }
 
   // ----- love notes -----
-  const fmtWhen = (ts) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
+  const fmtWhen = (ts) => T.fmtWhen(ts, tzPref());
   function notesView(r) {
     const n = r.notes; const p = r.partner;
     const d = S.noteDraft || (S.noteDraft = { color: 'pink', later: false, when: '' });
     const send = () => {
       const text = draft('note-text'); if (!text) return toast('Write something sweet first');
       let openAt = null;
-      if (d.later) { if (!d.when) return toast('Pick when it can be opened'); openAt = new Date(d.when).getTime(); if (!(openAt > Date.now())) return toast('Pick a time in the future'); }
+      if (d.later) { if (!d.when) return toast('Pick when it can be opened'); openAt = T.wallToMs(d.when, tzPref()); if (!(openAt > Date.now() + S.skew)) return toast('Pick a time in the future'); }
       act({ t: 'note.send', text, color: d.color, openAt }); clearDraft('note-text'); d.later = false; d.when = ''; toast(openAt ? 'Sealed until ' + fmtWhen(openAt) + ' 💌' : 'Note sent 💌');
     };
     const tab = S.noteTab || 'inbox';
@@ -1787,6 +1787,7 @@
         h('div', { class: 'row' }, ['pink', 'peach', 'lilac', 'mint', 'sky'].map((c) => h('button', { class: 'nchip ' + c + (d.color === c ? ' sel' : ''), 'aria-label': c + ' paper', onclick: () => { d.color = c; render(); } })),
           h('label', { class: 'later grow' }, h('input', { type: 'checkbox', checked: d.later || null, onclick: (e) => { d.later = e.target.checked; render(); } }), ' Open later')),
         d.later ? h('input', { type: 'datetime-local', class: 'dt', value: d.when, oninput: (e) => { d.when = e.target.value; } }) : null,
+        d.later ? h('p', { class: 'muted small' }, 'Time is in ' + T.zoneLabel(T.resolveZone(tzPref())) + '. You can change it in Settings.') : null,
         h('button', { class: 'btn primary', onclick: send }, d.later ? 'Seal it 🔒' : 'Send note 💌')),
       h('div', { class: 'seg' }, h('button', { class: tab === 'inbox' ? 'on' : '', onclick: () => { S.noteTab = 'inbox'; render(); } }, 'For you' + (n.unread ? ' (' + n.unread + ')' : '')),
         h('button', { class: tab === 'sent' ? 'on' : '', onclick: () => { S.noteTab = 'sent'; render(); } }, 'You sent')),
@@ -1923,6 +1924,28 @@
       h('p', { class: 'muted small' }, me.pic ? 'Your person sees this instead of your emoji.' : 'Pick one from your phone. Otherwise your emoji shows.'));
   }
 
+  // ----- time zone setting -----
+  function setTz(val) {
+    const pref = T.cleanPref(val); if (pref == null) return;
+    ls.set('tz', pref); if (S.room && S.room.me) S.room.me.tz = pref; // every time on screen switches right away
+    act({ t: 'profile.tz', tz: pref }); S.tzOpen = false; saveCaches(); render();
+    toast(pref === 'auto' ? 'Using this phone’s time zone ✓' : 'Time zone set to ' + T.zoneLabel(pref) + ' ✓');
+  }
+  function tzSettings(r) {
+    const pref = tzPref(); const zone = T.resolveZone(pref); const now = Date.now() + S.skew; const open = !!S.tzOpen;
+    const row = (val, title, sub) => h('button', { class: 'tz-row' + (pref === val ? ' sel' : ''), onclick: () => setTz(val) },
+      h('span', { class: 'grow' }, h('b', null, title), sub ? h('span', { class: 'small muted tz-sub' }, sub) : null), h('span', { class: 'tz-time' }, T.fmtTime(now, val)));
+    const listed = new Set(T.ZONES.flatMap(([, l]) => l.map((x) => x[0])));
+    const list = open ? h('div', { class: 'tz-list' },
+      row('auto', 'Auto (Device Timezone)', T.zoneLabel(T.deviceZone()) + ' · ' + T.gmtLabel(T.deviceZone(), now)),
+      pref !== 'auto' && !listed.has(pref) ? row(pref, T.zoneLabel(pref), T.gmtLabel(pref, now)) : null,
+      T.ZONES.map(([g, zs]) => [h('div', { class: 'tz-group' }, g), zs.map(([id, label]) => row(id, label, T.gmtLabel(id, now)))])) : null;
+    return h('div', { class: 'card stack' }, h('b', null, '🕒 Timezone'),
+      h('p', { class: 'muted small' }, (pref === 'auto' ? 'Auto (Device Timezone) · ' : '') + T.zoneLabel(zone) + ' · ' + T.gmtLabel(zone, now) + ' · it’s ' + T.fmtTime(now, pref) + ' for you. Message times and last seen use this, just for you.'),
+      h('button', { class: 'btn soft', onclick: () => { S.tzOpen = !S.tzOpen; render(); } }, open ? 'Close list' : 'Change timezone'), list,
+      h('p', { class: 'muted small' }, 'The daily question and streak change days at midnight Eastern Time for both of you.'));
+  }
+
   // ----- settings sheet -----
   function settings(r) {
     const me = r.me; const dm = { name: me.name, emoji: me.emoji, color: me.color };
@@ -1938,6 +1961,7 @@
         h('div', { class: 'picker' }, EMOJIS.map((e) => h('button', { class: e === d.emoji ? 'sel' : '', onclick: () => { d.emoji = e; render(); } }, e))),
         h('div', { class: 'colors' }, COLORS.map((c) => h('button', { class: c === d.color ? 'sel' : '', style: '--c:' + c, 'aria-label': 'colour ' + c, onclick: () => { d.color = c; render(); } }))),
         h('button', { class: 'btn primary', onclick: () => { act({ t: 'profile', name: (S.draft['s-name'] || d.name || '').trim() || me.name, emoji: d.emoji, color: d.color }); ls.set('profile', { ...d }); close(); toast('Saved ✨'); } }, 'Save'),
+        tzSettings(r),
         pushSettings(r),
         themePicker(r),
         h('div', { class: 'card stack' }, h('b', null, 'Room code'), h('div', { class: 'codebox' }, [...r.code].map((c) => h('span', null, c))),
