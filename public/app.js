@@ -41,7 +41,7 @@
     profile: ls.get('profile', { name: '', emoji: EMOJIS[0], color: COLORS[0] }),
     joinCode: '', resuming: false, notice: '', draft: {}, sheet: null, skew: 0, installEvt: null, tries: 0, busy: false,
     chat: { messages: [], hasMore: false, loaded: false, loading: false, prepend: false, stickBottom: false },
-    partnerTyping: false,
+    partnerTyping: false, transfer: null, moveOpen: false, moveErr: '',
     outbox: ls.get('outbox', []), replyTo: null, menu: null, search: null, pushLocal: null, update: false, picker: null, pinsOpen: false,
   };
   // last known room + recent chat, so the app paints instantly while the free server wakes up
@@ -155,6 +155,9 @@
   function onMsg(m) {
     if (m.t === 'joined') {
       S.session = { code: m.code, token: m.token }; ls.set('session', S.session); S.busy = false; S.notice = '';
+      S.moveOpen = false; S.moveErr = ''; S.draft['w-transfer'] = '';
+    } else if (m.t === 'transfer_code') {
+      S.transfer = { code: m.transferCode, until: Date.now() + (m.expiresInSec || 600) * 1000 }; render();
     } else if (m.t === 'room') {
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
       const first = S.stale || !S.room; S.stale = false;
@@ -199,7 +202,9 @@
     } else if (m.t === 'cards.gift') {
       const a = AN.BY_ID[m.id]; if (a && S.room) { floatHearts(8, '🎴'); toast(S.room.partner.name + ' gifted you a ' + a.name + ' card 💝'); tx({ t: 'cards.giftseen' }); }
     } else if (m.t === 'err') {
-      S.busy = false; if (S.reveal && S.reveal.waiting) S.reveal = null; toast(m.msg); render();
+      S.busy = false; if (S.reveal && S.reveal.waiting) S.reveal = null;
+      if (S.moveOpen && !S.session && /transfer code/.test(m.msg || '')) S.moveErr = m.msg;
+      toast(m.msg); render();
     }
   }
 
@@ -299,7 +304,25 @@
         h('button', { class: 'btn ' + (joining ? 'primary' : ''), disabled: S.busy, onclick: join }, 'Join room')),
       h('div', { class: 'or' }, 'or'),
       h('button', { class: 'btn ' + (joining ? '' : 'primary'), disabled: S.busy, onclick: create }, '✨ Create a new room'),
+      moveSection(),
       h('p', { class: 'muted small center' }, 'Private. No ads, no tracking. Just the two of you.'));
+  }
+
+  // sign into your existing spot from another device or the installed app, with a one-time code from Settings
+  function moveSection() {
+    if (!S.moveOpen) return h('button', { class: 'btn ghost', onclick: () => { S.moveOpen = true; S.moveErr = ''; render(); setTimeout(() => { const el = $('w-transfer'); if (el) el.focus(); }, 50); } }, 'Already in a room? Move to this app');
+    const claim = () => {
+      const tc = (S.draft['w-transfer'] || '').toUpperCase().replace(/[\s-]/g, '');
+      if (tc.length !== 6) { S.moveErr = 'The transfer code has 6 letters or numbers'; return render(); }
+      S.moveErr = ''; S.busy = true; render(); act({ t: 'claim_transfer', transferCode: tc, hidden: document.visibilityState !== 'visible' });
+    };
+    return h('div', { class: 'card stack' },
+      h('h2', null, '📲 Move to this app'),
+      h('p', { class: 'muted small' }, 'Already signed in somewhere else (like your browser)? Open Settings there, tap “Get transfer code”, and type that code here. Your chat and cards come with you.'),
+      field('w-transfer', { placeholder: 'ABC123', max: 10, caps: 'characters', cls: 'code-input', enter: 'go', onEnter: claim, oninput: (v) => { S.draft['w-transfer'] = v.toUpperCase(); if (S.moveErr) S.moveErr = ''; } }),
+      S.moveErr ? h('p', { class: 'err' }, S.moveErr) : null,
+      h('button', { class: 'btn primary', disabled: S.busy, onclick: claim }, 'Move into my room'),
+      h('button', { class: 'btn ghost', onclick: () => { S.moveOpen = false; S.moveErr = ''; render(); } }, 'Back'));
   }
 
   const inviteUrl = (code) => location.origin + '/?join=' + code;
@@ -1946,12 +1969,22 @@
       h('p', { class: 'muted small' }, 'The daily question and streak change days at midnight Eastern Time for both of you.'));
   }
 
+  function transferSettings() {
+    const tc = S.transfer && S.transfer.until > Date.now() ? S.transfer : null;
+    return h('div', { class: 'card stack' }, h('b', null, '📲 Move to app / another device'),
+      h('p', { class: 'muted small' }, 'Sign into your spot here from the installed home-screen app or another phone, without joining again.'),
+      tc ? h('div', { class: 'codebox' }, [...tc.code].map((c) => h('span', null, c))) : null,
+      tc ? h('button', { class: 'btn soft', onclick: () => copy(tc.code, 'Transfer code copied') }, 'Copy code') : null,
+      tc ? h('p', { class: 'muted small' }, 'Expires in 10 minutes. Open the installed app, tap ', h('i', null, 'Already in a room? Move to this app'), ', and enter this code.') : null,
+      h('button', { class: 'btn ' + (tc ? 'ghost' : 'soft'), onclick: () => act({ t: 'transfer_code' }) }, tc ? 'Get a new code' : 'Get transfer code'));
+  }
+
   // ----- settings sheet -----
   function settings(r) {
     const me = r.me; const dm = { name: me.name, emoji: me.emoji, color: me.color };
     if (S.sheetDraft == null) { S.sheetDraft = dm; S.draft['s-name'] = me.name; }
     const d = S.sheetDraft;
-    const close = () => { S.sheet = null; S.sheetDraft = null; render(); };
+    const close = () => { S.sheet = null; S.sheetDraft = null; S.transfer = null; render(); };
     const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
       h('div', { class: 'sheet stack' },
@@ -1966,11 +1999,12 @@
         themePicker(r),
         h('div', { class: 'card stack' }, h('b', null, 'Room code'), h('div', { class: 'codebox' }, [...r.code].map((c) => h('span', null, c))),
           h('button', { class: 'btn soft', onclick: () => share(r.code) }, 'Share invite link')),
+        transferSettings(),
         standalone ? h('p', { class: 'muted small center' }, '✅ Installed on this phone') : h('div', { class: 'card stack' }, h('b', null, '📲 Put it on your home screen'),
           S.installEvt ? h('button', { class: 'btn primary', onclick: doInstall }, 'Install app') : null,
           h('p', { class: 'muted small' }, 'iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'),
           h('p', { class: 'muted small' }, 'Android: open it in Chrome, tap ⋮ then “Install app” (or “Add to Home screen”).')),
-        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. You can rejoin with the code.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); clearCaches(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
+        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. To sign back in on this phone later, first get a transfer code from Settings on a device where you’re still signed in.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); clearCaches(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
   }
 
   // ---------- render with a tiny DOM "morph" so typing/scroll/focus never get disturbed ----------

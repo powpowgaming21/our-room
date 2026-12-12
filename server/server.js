@@ -54,6 +54,11 @@ function createApp(opts = {}) {
   const dirty = new Set();
   let saveTimer = null;
   const hits = new Map(); // rate limiting: key -> [timestamps]
+  // one-time "move to another device" codes: transferCode -> { code, token, expiresAt } (in memory only)
+  const TRANSFER_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const TRANSFER_TTL = 10 * 60 * 1000;
+  const transfers = new Map();
+  function pruneTransfers() { const t = Date.now(); for (const [k, v] of transfers) if (v.expiresAt <= t) transfers.delete(k); }
 
   function limited(key, max, windowMs) {
     const t = Date.now(); const arr = (hits.get(key) || []).filter((x) => t - x < windowMs);
@@ -198,6 +203,43 @@ function createApp(opts = {}) {
       attach(ws, room, 'b');
       send(ws, { t: 'joined', code, token });
       markDirty(code); broadcast(room); return;
+    }
+
+    if (msg.t === 'transfer_code') { // signed-in member makes a one-time code to sign in on another device / the installed app
+      if (!ctx) return err('Not in a room');
+      const rm = rooms[ctx.code]; if (!rm) return err('Room not found');
+      if (limited('transfer:' + rm.code + ctx.slot, 10, 600e3)) return err('Lots of codes! Wait a few minutes.');
+      pruneTransfers();
+      const tok = rm.members[ctx.slot].token;
+      for (const [k, v] of transfers) if (v.code === rm.code && v.token === tok) transfers.delete(k); // one live code per person
+      let tc = '';
+      do { tc = ''; for (let i = 0; i < 6; i++) tc += TRANSFER_CHARS[crypto.randomInt(TRANSFER_CHARS.length)]; } while (transfers.has(tc));
+      transfers.set(tc, { code: rm.code, token: tok, expiresAt: Date.now() + TRANSFER_TTL });
+      return send(ws, { t: 'transfer_code', transferCode: tc, expiresInSec: 600 });
+    }
+
+    if (msg.t === 'claim_transfer') { // another device / the installed app signs into the existing slot with that code
+      const bad = () => err('That transfer code is invalid or expired. Generate a fresh one in Settings.');
+      if (limited('claim:' + ip, 20, 600e3)) return err('Too many tries. Wait a few minutes.');
+      const tc = String(msg.transferCode || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z0-9]{6}$/.test(tc)) return bad();
+      pruneTransfers();
+      const ent = transfers.get(tc);
+      if (!ent) return bad();
+      transfers.delete(tc); // one-time use
+      const rm = rooms[ent.code];
+      let slot = null;
+      if (rm) for (const s2 of ['a', 'b']) {
+        const m = rm.members[s2];
+        if (m && m.token.length === ent.token.length && crypto.timingSafeEqual(Buffer.from(m.token), Buffer.from(ent.token))) slot = s2;
+      }
+      if (!slot) return bad();
+      attach(ws, rm, slot); // same as resume: several phones can share one slot, the old tab stays signed in too
+      if (msg.hidden) sockets.get(ws).visible = false;
+      rm.members[slot].lastSeen = now();
+      { const mk = marks(rm); if (rm.lastMsgId) mk.dlv[slot] = Math.max(mk.dlv[slot] || 0, rm.lastMsgId); }
+      send(ws, { t: 'joined', code: rm.code, token: ent.token });
+      markDirty(rm.code); broadcast(rm); return;
     }
 
     if (msg.t === 'resume') {
