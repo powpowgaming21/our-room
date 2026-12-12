@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const OT = require('../public/tz.js');
+const toMs = OT.toMs;
 const G = require('./games');
 const G2 = require('./games2');
 const G3 = require('./games3');
@@ -109,7 +111,7 @@ function createApp(opts = {}) {
     const me = room.members[slot];
     push.notify(room, p, { title: me.emoji + ' ' + me.name, ...payload }, () => markDirty(room.code)).catch(() => {});
   }
-  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, online, lastSeen: m.lastSeen });
+  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, online, lastSeen: toMs(m.lastSeen), tz: OT.cleanPref(m.tz) || 'auto' });
 
   function viewFor(room, slot) {
     const p = G.other(slot);
@@ -238,6 +240,12 @@ function createApp(opts = {}) {
             me.pic = info.id; me.picPending = null;
           }
           if (old && old !== me.pic) await store.deleteMedia(room.code, old).catch(() => {});
+          break;
+        }
+        if (msg.t === 'profile.tz') { // each person picks the time zone their own times are shown in ('auto' = this device's)
+          const tz = OT.cleanPref(msg.tz);
+          if (tz == null) { e = 'That time zone is not recognised'; break; }
+          room.members[slot].tz = tz;
           break;
         }
         const o = room.members[G.other(slot)];
