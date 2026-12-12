@@ -157,7 +157,7 @@
       S.session = { code: m.code, token: m.token }; ls.set('session', S.session); S.busy = false; S.notice = '';
       S.moveOpen = false; S.moveErr = ''; S.draft['w-transfer'] = '';
     } else if (m.t === 'transfer_code') {
-      S.transfer = { code: m.transferCode, until: Date.now() + (m.expiresInSec || 600) * 1000 }; render();
+      S.transfer = { code: m.transferCode, until: Date.now() + (m.expiresInSec || 600) * 1000, forPartner: !!m.forPartner, targetName: m.targetName || '' }; render();
     } else if (m.t === 'room') {
       S.resuming = false; S.busy = false; S.skew = m.room.serverTime - Date.now();
       const first = S.stale || !S.room; S.stale = false;
@@ -1969,14 +1969,20 @@
       h('p', { class: 'muted small' }, 'The daily question and streak change days at midnight Eastern Time for both of you.'));
   }
 
-  function transferSettings() {
+  function transferSettings(r) {
     const tc = S.transfer && S.transfer.until > Date.now() ? S.transfer : null;
+    const pn = r.partner ? r.partner.name : '';
+    const forP = !!(tc && tc.forPartner);
     return h('div', { class: 'card stack' }, h('b', null, '📲 Move to app / another device'),
-      h('p', { class: 'muted small' }, 'Sign into your spot here from the installed home-screen app or another phone, without joining again.'),
+      h('p', { class: 'muted small' }, 'Sign into your spot here from the installed home-screen app or another phone, without joining again.' + (r.partner ? ' If ' + pn + ' signed out everywhere, you can make a code for them too.' : '')),
+      tc ? h('p', { class: 'center' }, h('b', null, forP ? '💗 This code is for ' + (tc.targetName || pn) : '📱 This code is for your own device')) : null,
       tc ? h('div', { class: 'codebox' }, [...tc.code].map((c) => h('span', null, c))) : null,
       tc ? h('button', { class: 'btn soft', onclick: () => copy(tc.code, 'Transfer code copied') }, 'Copy code') : null,
-      tc ? h('p', { class: 'muted small' }, 'Expires in 10 minutes. Open the installed app, tap ', h('i', null, 'Already in a room? Move to this app'), ', and enter this code.') : null,
-      h('button', { class: 'btn ' + (tc ? 'ghost' : 'soft'), onclick: () => act({ t: 'transfer_code' }) }, tc ? 'Get a new code' : 'Get transfer code'));
+      tc ? h('p', { class: 'muted small' }, forP
+        ? ['Expires in 10 minutes, and works once. Send this code to ' + (tc.targetName || pn) + ' — they tap ', h('i', null, 'Already in a room? Move to this app'), ' on the welcome screen and enter it.']
+        : ['Expires in 10 minutes. Open the installed app, tap ', h('i', null, 'Already in a room? Move to this app'), ', and enter this code.']) : null,
+      h('button', { class: 'btn ' + (tc ? 'ghost' : 'soft'), onclick: () => act({ t: 'transfer_code' }) }, tc && !forP ? 'Get a new code' : 'Get transfer code'),
+      r.partner ? h('button', { class: 'btn ' + (forP ? 'ghost' : 'soft'), onclick: () => act({ t: 'transfer_code', forPartner: true }) }, 'Get code for ' + pn) : null);
   }
 
   // ----- settings sheet -----
@@ -1999,12 +2005,12 @@
         themePicker(r),
         h('div', { class: 'card stack' }, h('b', null, 'Room code'), h('div', { class: 'codebox' }, [...r.code].map((c) => h('span', null, c))),
           h('button', { class: 'btn soft', onclick: () => share(r.code) }, 'Share invite link')),
-        transferSettings(),
+        transferSettings(r),
         standalone ? h('p', { class: 'muted small center' }, '✅ Installed on this phone') : h('div', { class: 'card stack' }, h('b', null, '📲 Put it on your home screen'),
           S.installEvt ? h('button', { class: 'btn primary', onclick: doInstall }, 'Install app') : null,
           h('p', { class: 'muted small' }, 'iPhone: open this page in Safari, tap the Share button, then “Add to Home Screen”.'),
           h('p', { class: 'muted small' }, 'Android: open it in Chrome, tap ⋮ then “Install app” (or “Add to Home screen”).')),
-        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. To sign back in on this phone later, first get a transfer code from Settings on a device where you’re still signed in.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); clearCaches(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
+        h('button', { class: 'btn ghost', onclick: () => { if (confirm('Leave this room on this phone? Your person and your history stay safe. To sign back in on this phone later, first get a transfer code from Settings on a device where you’re still signed in, or ask your person to make a code for you.')) { S.session = null; ls.del('session'); S.room = null; S.sheet = null; S.sheetDraft = null; S.draft = {}; S.chat = emptyChat(); clearCaches(); history.replaceState(null, '', location.pathname); render(); } } }, 'Leave room on this phone')));
   }
 
   // ---------- render with a tiny DOM "morph" so typing/scroll/focus never get disturbed ----------
