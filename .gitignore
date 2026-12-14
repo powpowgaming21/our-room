@@ -2,3 +2,10 @@ node_modules/
 data/
 *.log
 .env
+
+# 3D source packs stay out of the repo (only optimized GLBs in public/3d are shipped)
+*.zip
+*.fbx
+*.FBX
+raw/
+our-room-3d-work/

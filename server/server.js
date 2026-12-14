@@ -634,7 +634,7 @@ function createApp(opts = {}) {
   const server = http.createServer((req, res) => {
     const headers = {
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://open.spotify.com; style-src 'self' 'unsafe-inline'; script-src 'self'; manifest-src 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://open.spotify.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; manifest-src 'self'; frame-ancestors 'none'",
       'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
     };
     let url; try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }

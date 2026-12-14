@@ -70,3 +70,5 @@ Edit `server/questions.js` (arrays near the top), commit and push. Render redepl
 ## Credits
 
 - Character art: [Avataaars](https://avataaars.com/) by Pablo Stanley, free for personal and commercial use. Drawn on our own server with the [DiceBear](https://www.dicebear.com/) avataaars style (code MIT, Florian Körner), bundled via npm (@dicebear/core, @dicebear/avataaars). No outside API calls.
+- 3D characters by Studio Polyport (Modular Character Pack, licensed to the room owner). Only converted, optimized GLB files are included; the original pack is not in this repo.
+- 3D rendering by three.js (MIT license, see public/vendor/three/LICENSE).
