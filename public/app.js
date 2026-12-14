@@ -1874,11 +1874,14 @@
 
   // ----- profile picture: pick a photo, drag/zoom it inside a circle, shrink it on the phone, save -----
   const CROP_V = 280, PIC_OUT = 256;
-  let CROP = null;
-  function cropClamp() { const c = CROP; c.ox = Math.min(0, Math.max(CROP_V - c.im.naturalWidth * c.scale, c.ox)); c.oy = Math.min(0, Math.max(CROP_V - c.im.naturalHeight * c.scale, c.oy)); }
+  let CROP = null; // CROP.vw x CROP.vh = the frame (square for the picture, 3:1 for the banner)
+  const cropW = () => CROP.vw, cropH = () => CROP.vh;
+  // the canvas is drawn in frame units, but shown at whatever size fits the screen: convert finger/mouse moves to frame units
+  function cropScaleOf(cv) { const r = cv.getBoundingClientRect(); return r.width ? cv.width / r.width : 1; }
+  function cropClamp() { const c = CROP; c.ox = Math.min(0, Math.max(c.vw - c.im.naturalWidth * c.scale, c.ox)); c.oy = Math.min(0, Math.max(c.vh - c.im.naturalHeight * c.scale, c.oy)); }
   function cropDraw() {
     const cv = $('crop-cv'); if (!cv || !CROP) return; const c = CROP;
-    const g = cv.getContext('2d'); g.clearRect(0, 0, CROP_V, CROP_V);
+    const g = cv.getContext('2d'); g.clearRect(0, 0, c.vw, c.vh);
     g.drawImage(c.im, c.ox, c.oy, c.im.naturalWidth * c.scale, c.im.naturalHeight * c.scale);
   }
   function cropZoom(z, fx, fy) { // z = 1..4 times the smallest fit; zoom around (fx, fy)
@@ -1891,16 +1894,16 @@
     const cv = $('crop-cv'); if (!cv || cv._bound || !CROP) return; cv._bound = true; cropDraw();
     const ptrs = new Map(); let last = null;
     const dist = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = ptrs.size === 2 ? { d: dist() } : null; });
+    cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); const k0 = cropScaleOf(cv); ptrs.set(e.pointerId, { x: e.clientX * k0, y: e.clientY * k0 }); last = ptrs.size === 2 ? { d: dist() } : null; });
     cv.addEventListener('pointermove', (e) => {
       if (!ptrs.has(e.pointerId) || !CROP) return;
-      const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (ptrs.size === 2) { const d = dist(); if (last && last.d) cropZoom((CROP.scale / CROP.min) * (d / last.d), CROP_V / 2, CROP_V / 2); last = { d }; }
-      else { CROP.ox += e.clientX - prev.x; CROP.oy += e.clientY - prev.y; cropClamp(); cropDraw(); }
+      const prev = ptrs.get(e.pointerId); const k1 = cropScaleOf(cv); ptrs.set(e.pointerId, { x: e.clientX * k1, y: e.clientY * k1 });
+      if (ptrs.size === 2) { const d = dist(); if (last && last.d) cropZoom((CROP.scale / CROP.min) * (d / last.d), cropW() / 2, cropH() / 2); last = { d }; }
+      else { CROP.ox += e.clientX * k1 - prev.x; CROP.oy += e.clientY * k1 - prev.y; cropClamp(); cropDraw(); }
     });
     const up = (e) => { ptrs.delete(e.pointerId); last = null; };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    cv.addEventListener('wheel', (e) => { e.preventDefault(); if (CROP) cropZoom((CROP.scale / CROP.min) * (e.deltaY < 0 ? 1.08 : 1 / 1.08), CROP_V / 2, CROP_V / 2); }, { passive: false });
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); if (CROP) cropZoom((CROP.scale / CROP.min) * (e.deltaY < 0 ? 1.08 : 1 / 1.08), cropW() / 2, cropH() / 2); }, { passive: false });
   }
   function startPicPick(from) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -1908,37 +1911,58 @@
       const f = inp.files && inp.files[0]; if (!f) return;
       try {
         const im = await loadImage(f);
-        const min = Math.max(CROP_V / im.naturalWidth, CROP_V / im.naturalHeight);
-        CROP = { im, min, scale: min, ox: (CROP_V - im.naturalWidth * min) / 2, oy: (CROP_V - im.naturalHeight * min) / 2, saving: false, from: from === 'profile' ? 'profile' : 'settings' };
+        openCrop(im, CROP_V, CROP_V, from === 'profile' ? 'profile' : 'settings');
         S.sheet = 'crop'; render(); setTimeout(initCrop, 0); setTimeout(initCrop, 120);
       } catch { toast('Couldn’t read that photo. Try a JPG or PNG'); }
     };
     inp.click();
+  }
+  function openCrop(im, vw, vh, from) {
+    const min = Math.max(vw / im.naturalWidth, vh / im.naturalHeight);
+    CROP = { im, vw, vh, min, scale: min, ox: (vw - im.naturalWidth * min) / 2, oy: (vh - im.naturalHeight * min) / 2, saving: false, from };
+    S.sheet = 'crop'; render(); setTimeout(initCrop, 0); setTimeout(initCrop, 120);
+  }
+  const cropClose = () => { const f = CROP && CROP.from; CROP = null; S.sheet = f === 'settings' ? 'settings' : null; render(); };
+  async function saveBanner() {
+    const c = CROP; if (!c || c.saving) return; c.saving = true; render();
+    try {
+      const W = 1200, Hh = 400; const out = document.createElement('canvas'); out.width = W; out.height = Hh;
+      const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(c.im, -c.ox / c.scale, -c.oy / c.scale, c.vw / c.scale, c.vh / c.scale, 0, 0, W, Hh);
+      let q = 0.85, blob = null;
+      for (let i = 0; i < 6; i++) { blob = await new Promise((r2) => out.toBlob(r2, 'image/jpeg', q)); if (blob && blob.size <= 380 * 1024) break; q -= 0.1; }
+      if (!blob || blob.size > 400 * 1024) throw new Error('That photo is too detailed. Try another one');
+      const id = await upload(blob, 'image/jpeg', 'banner');
+      act({ t: 'profile.banner', mediaId: id });
+      CROP = null; S.sheet = null; render(); toast('Banner saved ✨');
+    } catch (e) { c.saving = false; toast(e.message || 'Couldn’t save that banner'); render(); }
   }
   async function savePic() {
     const c = CROP; if (!c || c.saving) return; c.saving = true; render();
     try {
       const out = document.createElement('canvas'); out.width = out.height = PIC_OUT;
       const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
-      g.drawImage(c.im, -c.ox / c.scale, -c.oy / c.scale, CROP_V / c.scale, CROP_V / c.scale, 0, 0, PIC_OUT, PIC_OUT);
+      g.drawImage(c.im, -c.ox / c.scale, -c.oy / c.scale, c.vw / c.scale, c.vh / c.scale, 0, 0, PIC_OUT, PIC_OUT);
       let q = 0.88, blob = null;
       for (let i = 0; i < 5; i++) { blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', q)); if (blob && blob.size <= 200 * 1024) break; q -= 0.1; }
       const id = await upload(blob, 'image/jpeg', 'avatar');
       act({ t: 'profile.pic', mediaId: id });
-      const fromP = c.from === 'profile'; CROP = null; S.sheet = fromP ? null : 'settings'; render(); toast('Profile picture saved ✨');
+      cropClose(); toast('Profile picture saved ✨');
     } catch (e) { c.saving = false; toast(e.message || 'Couldn’t save that picture'); render(); }
   }
   function cropSheet() {
-    const back = () => { const fromP = CROP && CROP.from === 'profile'; CROP = null; S.sheet = fromP ? null : 'settings'; render(); };
-    const c = CROP; if (!c) return null;
+    const back = cropClose;
+    const c = CROP; if (!c) return null; const ban = c.from === 'banner';
     return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg') && !c.saving) back(); } },
       h('div', { class: 'sheet stack center' },
-        h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'text-align:left' }, 'Your picture'), h('button', { class: 'iconbtn', onclick: back, 'aria-label': 'Close', disabled: c.saving }, '✕')),
-        h('p', { class: 'muted small' }, 'Drag to move, pinch or slide to zoom.'),
-        h('div', { class: 'crop-wrap' }, h('canvas', { id: 'crop-cv', width: CROP_V, height: CROP_V }), h('div', { class: 'crop-ring' })),
-        h('input', { id: 'crop-zoom', type: 'range', min: '1', max: '4', step: '0.01', value: String(c.scale / c.min), class: 'crop-slider', 'aria-label': 'Zoom', oninput: (e) => cropZoom(Number(e.target.value), CROP_V / 2, CROP_V / 2) }),
-        h('button', { class: 'btn primary', disabled: c.saving, onclick: savePic }, c.saving ? 'Saving…' : 'Save picture'),
-        h('button', { class: 'btn ghost', disabled: c.saving, onclick: () => startPicPick(c.from) }, 'Choose a different photo')));
+        h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'text-align:left' }, ban ? 'Your banner' : 'Your picture'), h('button', { class: 'iconbtn', onclick: back, 'aria-label': 'Close', disabled: c.saving }, '✕')),
+        h('p', { class: 'muted small' }, 'Drag to move, pinch or slide to zoom, so it’s framed just right.'),
+        h('div', { class: 'crop-wrap' + (ban ? ' banner' : '') }, h('canvas', { id: 'crop-cv', width: c.vw, height: c.vh }), h('div', { class: 'crop-ring' + (ban ? ' rect' : '') })),
+        h('input', { id: 'crop-zoom', type: 'range', min: '1', max: '4', step: '0.01', value: String(c.scale / c.min), class: 'crop-slider', 'aria-label': 'Zoom', oninput: (e) => cropZoom(Number(e.target.value), c.vw / 2, c.vh / 2) }),
+        h('button', { class: 'btn primary', disabled: c.saving, onclick: ban ? saveBanner : savePic }, c.saving ? 'Saving…' : ban ? 'Save banner' : 'Save picture'),
+        h('div', { class: 'row', style: 'gap:10px;justify-content:center' },
+          h('button', { class: 'btn ghost small', disabled: c.saving, onclick: () => (ban ? startBannerPick() : startPicPick(c.from)) }, 'Choose a different photo'),
+          h('button', { class: 'btn soft small', disabled: c.saving, onclick: back }, 'Cancel'))));
   }
   function picSettings(me) {
     return h('div', { class: 'card stack center picset' },
@@ -1965,24 +1989,12 @@
   function profOpen() { if (S.room && S.room.partner) tx({ t: 'prof.open' }); }
   setInterval(() => { if (document.visibilityState === 'visible' && view() === 'profile') profOpen(); }, 30000);
 
-  function startBannerPick() {
+  function startBannerPick() { // pick a photo, then frame it in the 3:1 crop sheet
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
     inp.onchange = async () => {
       const f = inp.files && inp.files[0]; if (!f) return;
-      S.bannerBusy = true; render();
-      try {
-        const im = await loadImage(f);
-        const W = 1200, Hh = 400; const c = document.createElement('canvas'); c.width = W; c.height = Hh;
-        const k = Math.max(W / im.naturalWidth, Hh / im.naturalHeight); const sw = W / k, sh = Hh / k;
-        const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
-        g.drawImage(im, (im.naturalWidth - sw) / 2, (im.naturalHeight - sh) / 2, sw, sh, 0, 0, W, Hh);
-        let q = 0.85, blob = null;
-        for (let i = 0; i < 6; i++) { blob = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', q)); if (blob && blob.size <= 380 * 1024) break; q -= 0.1; }
-        if (!blob || blob.size > 400 * 1024) throw new Error('That photo is too detailed. Try another one');
-        const id = await upload(blob, 'image/jpeg', 'banner');
-        act({ t: 'profile.banner', mediaId: id }); toast('Banner saved ✨');
-      } catch (e) { toast(e.message || 'Couldn’t read that photo. Try a JPG or PNG'); }
-      S.bannerBusy = false; render();
+      try { const im = await loadImage(f); openCrop(im, 900, 300, 'banner'); }
+      catch { toast('Couldn’t read that photo. Try a JPG or PNG'); }
     };
     inp.click();
   }
