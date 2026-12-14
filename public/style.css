@@ -867,3 +867,7 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .wd-item .wd-sw3{display:grid;place-items:center;width:100%;max-width:84px;aspect-ratio:1;border-radius:12px;font-size:26px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
 .wd-item.r-legendary .wd-sw3{box-shadow:0 0 12px rgba(255,200,80,.6)}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* crate reveal: the 3D panel fills the card's inner area exactly, with corners that follow the frame */
+.crate-item{position:relative}
+.crate-item .crate-c3d{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;overflow:hidden}
+.crate-item .crate-c3d canvas{width:100%!important;height:100%!important}

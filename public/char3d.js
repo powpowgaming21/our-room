@@ -104,8 +104,8 @@ export function mount(el, look, opts = {}) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8fa0, 2.3)); const d = new THREE.DirectionalLight(0xffffff, 1.8); d.position.set(1.4, 3, 2.6); scene.add(d);
   const stage = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.06, 48), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 })); stage.position.y = -0.03; scene.add(stage);
   const turn = new THREE.Group(); scene.add(turn);
-  let mixer = null, cur = null, key = '', alive = true, raf = 0, last = 0, rotY = opts.rot || 0.35, drag = null, visible = true, token = 0;
-  const size = () => { const w = el.clientWidth || 200, h = el.clientHeight || 300; renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px'; cam.aspect = w / h; const fit = opts.fit || 1;
+  let curW = 0, curH = 0, mixer = null, cur = null, key = '', alive = true, raf = 0, last = 0, rotY = opts.rot || 0.35, drag = null, visible = true, token = 0;
+  const size = () => { const w = el.clientWidth || 200, h = el.clientHeight || 300; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); curW = w; curH = h; renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px'; cam.aspect = w / h; const fit = opts.fit || 1;
     cam.position.set(0, 0.86, 4.1 / fit * Math.max(1, 0.62 / cam.aspect)); cam.lookAt(0, 0.82, 0); cam.updateProjectionMatrix(); };
   function bg(L) { const b = L && L.bg && C.BY_ID[L.bg]; el.style.background = b ? (b.b.length > 1 ? 'linear-gradient(160deg,#' + b.b[0] + ',#' + b.b[1] + ')' : '#' + b.b[0]) : ''; }
   async function set(L) {
@@ -115,7 +115,7 @@ export function mount(el, look, opts = {}) {
     catch (e) { console.warn('3D load failed', e); if (opts.onFail) opts.onFail(e); }
   }
   function draw() { turn.rotation.y = rotY; renderer.render(scene, cam); }
-  function loop(t) { if (!alive) return; raf = requestAnimationFrame(loop); if (!visible || document.hidden) return; if (t - last < 33) return; const dt = Math.min(0.1, (t - last) / 1000); last = t; if (mixer) mixer.update(dt); draw(); }
+  function loop(t) { if (!alive) return; raf = requestAnimationFrame(loop); if (!visible || document.hidden) return; if (t - last < 33) return; if ((el.clientWidth && el.clientWidth !== curW) || (el.clientHeight && el.clientHeight !== curH)) size(); const dt = Math.min(0.1, (t - last) / 1000); last = t; if (mixer) mixer.update(dt); draw(); }
   const down = (e) => { drag = { x: e.clientX, r: rotY }; el.setPointerCapture && el.setPointerCapture(e.pointerId); };
   const move = (e) => { if (drag) { rotY = drag.r + (e.clientX - drag.x) * 0.012; } };
   const up = () => { drag = null; };
