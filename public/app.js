@@ -199,13 +199,15 @@
       S.partnerTyping = false;
       S.session = null; ls.del('session'); S.room = null; S.resuming = false; S.stale = false; S.chat = emptyChat(); clearCaches();
       S.notice = 'That room is not available any more. You can start a fresh one.'; render();
+    } else if (m.t === 'char.got') {
+      S.crate = { item: m.item, n: Date.now(), left: S.room && S.room.chars ? S.room.chars.crates - 1 : 0 }; render();
     } else if (m.t === 'cards.got') {
       if (S.room && S.room.cards) { if (m.card.free) S.room.cards.freeReady = false; else S.room.cards.pulls = Math.max(0, S.room.cards.pulls - 1); }
       S.reveal = { card: m.card, n: Date.now() }; render();
     } else if (m.t === 'cards.gift') {
       const a = AN.BY_ID[m.id]; if (a && S.room) { floatHearts(8, '🎴'); toast(S.room.partner.name + ' gifted you a ' + a.name + ' card 💝'); tx({ t: 'cards.giftseen' }); }
     } else if (m.t === 'err') {
-      S.busy = false; if (S.reveal && S.reveal.waiting) S.reveal = null;
+      S.busy = false; if (S.reveal && S.reveal.waiting) S.reveal = null; if (S.crate && S.crate.waiting) S.crate = null;
       if (S.moveOpen && !S.session && /transfer code/.test(m.msg || '')) S.moveErr = m.msg;
       toast(m.msg); render();
     }
@@ -1723,6 +1725,88 @@
         m > 1 ? h('button', { class: 'btn primary', disabled: c.giftsLeft <= 0, onclick: () => { act({ t: 'cards.gift', id }); floatHearts(5, '🎴'); toast('Sent a ' + a.name + ' card to ' + r.partner.name + ' 💝'); close(); } }, '💝 Gift a spare to ' + r.partner.name) : null,
         h('button', { class: 'btn soft', onclick: close }, 'Close')));
   }
+
+  // ---------- little characters + crates ----------
+  const CHR = window.OurRoomChars || { BASE: {}, SLOTS: [], ITEMS: [], BY_ID: {}, COST: {}, query: () => '', CREDIT: '' };
+  function openCrate() {
+    if (S.crate && !S.crate.item) return;
+    S.crate = { waiting: true }; act({ t: 'char.open' });
+    setTimeout(() => { if (S.crate && S.crate.waiting) { S.crate = null; render(); } }, 6000);
+  }
+  function openWardrobe() { const ch = S.room && S.room.chars; if (!ch) return; S.wd = { look: { ...ch.look }, tab: 'look' }; S.sheet = 'wardrobe'; render(); }
+  function charCard(r, mine, p) {
+    const ch = r.chars; if (!ch) return null;
+    const look = mine ? ch.look : ch.partnerLook;
+    return h('div', { class: 'card pf-char' },
+      h('img', { class: 'pf-char-img', src: CHR.query(look), alt: p.name + '’s character' }),
+      h('div', { class: 'grow stack', style: 'gap:8px;min-width:0' },
+        h('b', null, mine ? '🧍 My character' : '🧍 ' + p.name + '’s character'),
+        mine ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+          h('button', { class: 'btn soft small', onclick: openWardrobe }, '👗 Customize'),
+          h('button', { class: 'btn primary small', disabled: !ch.crates, onclick: openCrate }, '🎁 Open crate' + (ch.crates ? ' (' + ch.crates + ')' : ''))) : null,
+        mine ? h('span', { class: 'muted small' }, '💎 ' + ch.shards + ' shards · ' + Object.keys(ch.owned).length + ' items · earn crates by levelling up, every 5 wins and 7-day streaks')
+          : h('span', { class: 'muted small' }, 'Dressed up by ' + p.name)));
+  }
+  function wardrobe(r) {
+    const ch = r.chars; const W = S.wd; if (!ch || !W) return null; const L = W.look;
+    const close = () => { S.sheet = null; S.wd = null; render(); };
+    const set = (k, v) => { L[k] = v; render(); };
+    const chips = (k, label) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'chips' }, CHR.BASE[k].map(([v, n]) => h('button', { class: 'chip' + (L[k] === v ? ' on' : ''), onclick: () => set(k, v) }, n))));
+    const swatch = (k, label) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'wd-sw' }, CHR.BASE[k].map(([v, n]) => h('button', { class: L[k] === v ? 'on' : '', style: '--sw:#' + v, 'aria-label': n, onclick: () => set(k, v) }))));
+    const tabs = [['look', 'Body & face', '🙂'], ...CHR.SLOTS];
+    let body;
+    if (W.tab === 'look') body = [swatch('skin', 'Skin tone'), chips('hair', 'Hair'), swatch('hairColor', 'Hair colour'), chips('eyes', 'Eyes'), chips('brows', 'Eyebrows'), chips('mouth', 'Mouth')];
+    else {
+      const slot = W.tab;
+      const items = CHR.ITEMS.filter((i) => i.slot === slot).sort((a, b) => (!!(b.free || ch.owned[b.id]) - !!(a.free || ch.owned[a.id])));
+      body = [slot !== 'top' ? h('button', { class: 'btn ghost small', onclick: () => set(slot, null) }, L[slot] ? 'Take it off' : 'Wearing nothing here') : null,
+        h('div', { class: 'wd-grid' }, items.map((it) => {
+          const own = it.free || ch.owned[it.id]; const on = L[slot] === it.id; const cost = CHR.COST[it.r];
+          return h('button', { class: 'wd-item r-' + it.r + (on ? ' on' : '') + (own ? '' : ' locked'), onclick: () => {
+            if (own) return set(slot, on && slot !== 'top' ? null : it.id);
+            if (ch.shards >= cost) { if (confirm('Buy ' + it.name + ' for ' + cost + ' shards?')) act({ t: 'char.buy', id: it.id }); }
+            else toast('Find it in a crate, or save up ' + cost + ' shards 💎');
+          } },
+            h('img', { src: CHR.query({ ...L, [slot]: it.id }), alt: '', loading: 'lazy' }),
+            h('span', { class: 'wd-n' }, it.name),
+            h('span', { class: 'wd-r' }, own ? RNAME[it.r] + (ch.owned[it.id] > 1 ? ' ×' + ch.owned[it.id] : '') : '🔒 💎 ' + cost));
+        }))];
+    }
+    return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
+      h('div', { class: 'sheet stack' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Customize'), h('button', { class: 'iconbtn', onclick: close, 'aria-label': 'Close' }, '✕')),
+        h('div', { class: 'wd-preview' }, h('img', { src: CHR.query(L), alt: 'Preview' })),
+        h('div', { class: 'wd-tabs' }, tabs.map(([k, n, e]) => h('button', { class: 'chip' + (W.tab === k ? ' on' : ''), onclick: () => { W.tab = k; render(); } }, e + ' ' + n))),
+        body,
+        h('p', { class: 'muted small' }, '💎 ' + ch.shards + ' shards. Duplicates from crates turn into shards; tap a 🔒 item to buy it.'),
+        h('div', { class: 'row wd-save', style: 'gap:10px' },
+          h('button', { class: 'btn primary', onclick: () => { act({ t: 'char.save', look: L }); close(); toast('Looking good ✨'); } }, 'Save'),
+          h('button', { class: 'btn ghost', style: 'max-width:130px', onclick: close }, 'Cancel')),
+        h('p', { class: 'muted small center', style: 'font-size:11px' }, CHR.CREDIT)));
+  }
+  function renderCratePop() {
+    let el = $('crate-pop'); const r = S.room; const c = S.crate;
+    if (!(c && c.item && r && r.chars)) { if (el) el.remove(); return; }
+    const key = 'c' + c.n; if (el && el.dataset.key === key) return; if (el) el.remove();
+    const g = c.item; const it = CHR.BY_ID[g.id]; if (!it) return;
+    const left = (c.left != null ? c.left : r.chars.crates - 1);
+    const done = () => { S.crate = null; render(); };
+    const fresh = h('div', { id: 'crate-pop', class: 'reveal-bg rv-' + it.r, onclick: (e) => { if (e.target.id === 'crate-pop') done(); } },
+      h('div', { class: 'reveal' },
+        h('div', { class: 'rays' }), h('div', { class: 'pack crate-box' }, '🎁'),
+        h('div', { class: 'flip' }, h('div', { class: 'crate-item r-' + it.r }, h('img', { src: CHR.query({ ...r.chars.look, [it.slot]: it.id }), alt: it.name }))),
+        h('div', { class: 'rv-text' },
+          h('div', { class: 'rv-r r-' + it.r }, RNAME[it.r] + (it.r === 'legendary' ? ' ✨' : '')),
+          h('b', null, (g.dup ? '' : 'New! ') + it.name),
+          g.dup ? h('span', { class: 'muted small' }, 'You already had this, so it became 💎 ' + g.shards + (g.shards === 1 ? ' shard' : ' shards')) : h('span', { class: 'newtag' }, 'NEW'),
+          h('div', { class: 'row', style: 'gap:10px;justify-content:center;flex-wrap:wrap' },
+            !g.dup ? h('button', { class: 'btn soft', onclick: (e) => { e.stopPropagation(); act({ t: 'char.save', look: { ...r.chars.look, [it.slot]: it.id } }); toast('Wearing ' + it.name + ' ✨'); done(); } }, 'Wear it') : null,
+            left > 0 ? h('button', { class: 'btn primary', onclick: (e) => { e.stopPropagation(); S.crate = null; openCrate(); } }, 'Open another (' + left + ')') : null,
+            h('button', { class: 'btn ghost', onclick: done }, 'Done')))));
+    fresh.dataset.key = key; document.body.appendChild(fresh);
+    if (it.r === 'legendary' || it.r === 'epic') setTimeout(() => { for (let i = 0; i < (it.r === 'legendary' ? 18 : 9); i++) setTimeout(() => floatHearts(1, ['✨', '⭐', '💫', '👕'][i % 4]), i * 80); }, 1100);
+    if (navigator.vibrate) setTimeout(() => navigator.vibrate(it.r === 'legendary' ? [60, 40, 60, 40, 160] : 40), 1000);
+  }
   function renderCardsPop() {
     const r = S.room; let el = $('cards-pop');
     const live = r && r.partner && r.lvl && document.visibilityState === 'visible';
@@ -2074,6 +2158,7 @@
         h('div', { class: 'pf-av', style: '--c:' + p.color }, avatar(p, 'big'), mine ? h('button', { class: 'pf-avedit', 'aria-label': 'Change picture', onclick: () => startPicPick('profile') }, '📷') : null)),
       h('div', { class: 'pf-name' }, h('h2', null, p.name), h('span', { class: 'streak' }, 'Lv ' + (lv ? lv.level : 1)),
         mine ? null : h('span', { class: 'muted small' }, p.online ? 'here now' : 'was here ' + seenAt(p.lastSeen))),
+      charCard(r, mine, p),
       (mine && S.bioEdit)
         ? h('div', { class: 'card pf-compose' }, h('label', { class: 'lbl' }, 'Your bio'),
           field('pf-bio', { multiline: true, max: 300, placeholder: 'Tell ' + r.partner.name + ' about you…' }),
@@ -2238,10 +2323,10 @@
     const miniWas = mini ? mini.scrollHeight - mini.scrollTop - mini.clientHeight < 80 : true;
     const miniAnchor = mini && !miniWas ? chatAnchor(mini) : null;
     const wrap = h('div', null, connBanner(), S.update ? h('button', { class: 'update-pill', onclick: () => location.reload() }, '✨ New version ready. Tap to refresh') : null, screen(),
-      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, viewer());
+      live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, S.sheet === 'wardrobe' && S.room ? wardrobe(S.room) : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
-    renderTypingPop(); renderSurprise(); renderCardsPop();
+    renderTypingPop(); renderSurprise(); renderCardsPop(); renderCratePop();
     document.body.classList.toggle('minichat', !!(S.mini && live && MINI_VIEWS().includes(view())));
     const mini2 = $('mini-list');
     if (mini2 && (miniWas || S.chat.stickBottom)) mini2.scrollTop = mini2.scrollHeight;

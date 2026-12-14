@@ -11,6 +11,7 @@ const G2 = require('./games2');
 const G3 = require('./games3');
 const X = require('./extras');
 const K = require('./cards');
+const CH = require('./chars');
 const { createStore, MEDIA_MAX_BYTES } = require('./store');
 const { createPush } = require('./push');
 const zlib = require('zlib');
@@ -122,6 +123,21 @@ function createApp(opts = {}) {
   }
   const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, banner: m.banner || null, bio: m.bio || '', since: m.joined || null, online, lastSeen: toMs(m.lastSeen), tz: OT.cleanPref(m.tz) || 'auto' });
 
+  function statsOf(room) {
+    const st = G2.stats(room); const gm = room.games; const row = (name, e, sc) => ({ name, e, played: sc.a + sc.b + (sc.d || 0), a: sc.a, b: sc.b, d: sc.d || 0 });
+    st.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score), row('Bingo', '🎱', gm.bingo.score));
+    st.together.tt = { fooled: gm.tt.fooled, caught: gm.tt.caught };
+    return st;
+  }
+  const winsOf = (room, s) => statsOf(room).games.reduce((n, g) => n + (g[s] || 0), 0);
+  // crates for characters: couple level-ups, every 5 wins, every 7-day streak (server-side only)
+  function charTick(room, t) {
+    if (!room.members.b) return false;
+    const st = statsOf(room); const wins = (s) => st.games.reduce((n, g) => n + (g[s] || 0), 0);
+    const d = G.dailyView(room, 'a', t); const streak = d.streak || 0;
+    const end = d.streakToday ? G.etDate(t) : G.shiftDate(G.etDate(t), -1);
+    return CH.tick(room, { level: K.levelOf((room.lvl && room.lvl.xp) || 0).level, wins, streak, day: G.shiftDate(end, -(Math.max(1, streak) - 1)) });
+  }
   function viewFor(room, slot) {
     const p = G.other(slot);
     const t = now();
@@ -141,10 +157,8 @@ function createApp(opts = {}) {
       v.rps = G.rpsView(room, slot);
       Object.assign(v, G2.views(room, slot));
       Object.assign(v, G3.views(room, slot));
-      v.stats = G2.stats(room);
-      { const gm = room.games; const row = (name, e, sc) => ({ name, e, played: sc.a + sc.b + (sc.d || 0), a: sc.a, b: sc.b, d: sc.d || 0 });
-        v.stats.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score), row('Bingo', '🎱', gm.bingo.score));
-        v.stats.together.tt = { fooled: gm.tt.fooled, caught: gm.tt.caught }; }
+      v.stats = statsOf(room);
+      CH.ensure(room, (s2) => winsOf(room, s2)); v.chars = CH.view(room, slot);
       Object.assign(v, X.views(room, slot, t));
       Object.assign(v, K.view(room, slot, t));
       const mk = marks(room);
@@ -469,6 +483,14 @@ function createApp(opts = {}) {
         } else { e = 'Unknown action'; changed = false; }
         break;
       }
+      case 'char': { // character wardrobe + crates
+        if (!room.members.b) { e = 'Waiting for your person to join'; break; }
+        if (msg.t === 'char.open' && limited('crate:' + room.code + slot, 30, 60e3)) { e = 'Slow down a little 🎁'; break; }
+        const res = CH.handle(room, slot, msg, { wins: (s2) => winsOf(room, s2) });
+        if (res.e) { e = res.e; break; }
+        if (res.got) send(ws, { t: 'char.got', item: res.got });
+        break;
+      }
       case 'sync': break;
       default: {
         if (!room.members.b) { e = 'Waiting for your person to join'; break; }
@@ -505,7 +527,7 @@ function createApp(opts = {}) {
       }
     }
     if (e) { err(e); send(ws, { t: 'room', room: viewFor(room, slot) }); return; }
-    if (changed) { markDirty(room.code); broadcast(room); }
+    if (changed) { charTick(room, t); markDirty(room.code); broadcast(room); }
   }
 
   function attach(ws, room, slot) {
@@ -618,6 +640,11 @@ function createApp(opts = {}) {
     let url; try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
     if (url.pathname.startsWith('/api/push/')) { pushApi(req, res, url).catch((e) => { console.error('push api error', e.message); json(res, 500, { error: 'Something went wrong' }); }); return; }
+    if (url.pathname === '/api/char.svg' && req.method === 'GET') { // character drawing from whitelisted parts only (no room data)
+      CH.svgFor(url.searchParams).then((svg) => { res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=2592000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }); res.end(svg); })
+        .catch((e) => { console.error('char error', e.message); json(res, 500, { error: 'Something went wrong' }); });
+      return;
+    }
     if (url.pathname.startsWith('/api/media')) { media(req, res, url).catch((e) => { console.error('media error', e.message); json(res, 500, { error: 'Something went wrong' }); }); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let p = decodeURIComponent(url.pathname);

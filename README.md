@@ -66,3 +66,7 @@ node test/browser-qol.js   # same for reactions, replies, search, offline outbox
 
 ## Adding questions
 Edit `server/questions.js` (arrays near the top), commit and push. Render redeploys by itself.
+
+## Credits
+
+- Character art: [Avataaars](https://avataaars.com/) by Pablo Stanley, free for personal and commercial use. Drawn on our own server with the [DiceBear](https://www.dicebear.com/) avataaars style (code MIT, Florian Körner), bundled via npm (@dicebear/core, @dicebear/avataaars). No outside API calls.
