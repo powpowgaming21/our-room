@@ -116,6 +116,11 @@ function fileStore(dir) {
       return true;
     },
     async resetMessageSeq() {},
+    async countMessages(code) { // messages each person has sent (unsent ones don't count)
+      const out = { a: 0, b: 0 };
+      for (const r of readChat().rows) if (r.code === code && !(r.extra && r.extra.del) && (r.slot === 'a' || r.slot === 'b')) out[r.slot]++;
+      return out;
+    },
     async deleteRoom(code) {
       const all = readRooms(); delete all[code]; writeJson(file, all);
       const data = readChat();
@@ -239,6 +244,10 @@ function pgStore(url) {
     },
     async resetMessageSeq() {
       await pool.query(`SELECT setval(pg_get_serial_sequence('messages', 'id'), GREATEST((SELECT COALESCE(MAX(id), 1) FROM messages), 1))`);
+    },
+    async countMessages(code) { // messages each person has sent (unsent ones don't count)
+      const r = await pool.query("SELECT slot, COUNT(*)::int AS n FROM messages WHERE code = $1 AND (extra IS NULL OR extra->>'del' IS NULL) GROUP BY slot", [code]);
+      const out = { a: 0, b: 0 }; for (const row of r.rows) if (row.slot === 'a' || row.slot === 'b') out[row.slot] = row.n; return out;
     },
     async saveMedia(code, slot, mime, buf, at) {
       const r = await pool.query('INSERT INTO media (code, slot, mime, data, size, at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',

@@ -3,7 +3,7 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'cards'];
+  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'cards', 'profile'];
   const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
 
   function h(tag, props, ...kids) {
@@ -110,6 +110,7 @@
     if (lastView === 'chat' && view() !== 'chat') { tx({ t: 'chat.away' }); stopTyping(); } // phone's back button
     if (S.mini && !MINI_VIEWS().includes(view())) { S.mini = false; if (view() !== 'chat') { tx({ t: 'chat.away' }); stopTyping(); } }
     if (view() === 'chat' && lastView !== 'chat') enterChat();
+    if (view() === 'profile' && lastView !== 'profile') profOpen();
     lastView = view(); render();
   });
 
@@ -163,7 +164,7 @@
       const first = S.stale || !S.room; S.stale = false;
       S.room = m.room; if (m.room.theme) applyTheme(m.room.theme);
       if (m.room.me && m.room.me.tz && m.room.me.tz !== ls.get('tz', 'auto')) ls.set('tz', m.room.me.tz); // your choice follows you to every phone
-      if (first) flushOutbox();
+      if (first) { flushOutbox(); if (view() === 'profile') profOpen(); }
       syncPush(); saveCaches(); render(); checkHearts();
     } else if (m.t === 'chat') {
       const live = S.chat.messages;
@@ -190,6 +191,8 @@
       saveCaches(); render();
     } else if (m.t === 'chat.found') {
       if (S.search && (S.search.kind || null) === (m.kind || null) && (m.kind || S.search.q.trim() === m.q)) { S.search.results = m.results; S.search.loading = false; render(); }
+    } else if (m.t === 'prof.stats') {
+      S.profStats = m; render();
     } else if (m.t === 'typing') {
       S.partnerTyping = !!m.on; render();
     } else if (m.t === 'gone') {
@@ -726,7 +729,7 @@
     const v = view();
     const tab = (to, e, label, badge) => h('button', { class: 'tab' + (v === to ? ' on' : ''), onclick: () => go(to) }, h('span', { class: 'te' }, e), h('span', null, label), badge ? h('i', { class: 'tb' }, badge) : null);
     const turns = gameTiles(r).filter((t) => t.b).length;
-    return h('nav', { class: 'tabbar' }, tab('home', '🏠', 'Home'), tab('games', '🎮', 'Games', turns ? String(turns) : null), tab('stats', '📊', 'Stats'));
+    return h('nav', { class: 'tabbar' }, tab('home', '🏠', 'Home'), tab('games', '🎮', 'Games', turns ? String(turns) : null), tab('stats', '📊', 'Stats'), tab('profile', '👤', 'Profile'));
   }
   function games(r) {
     return h('div', { class: 'stack' }, topBar(r),
@@ -1870,7 +1873,7 @@
   }
 
   // ----- profile picture: pick a photo, drag/zoom it inside a circle, shrink it on the phone, save -----
-  const CROP_V = 280, PIC_OUT = 384;
+  const CROP_V = 280, PIC_OUT = 256;
   let CROP = null;
   function cropClamp() { const c = CROP; c.ox = Math.min(0, Math.max(CROP_V - c.im.naturalWidth * c.scale, c.ox)); c.oy = Math.min(0, Math.max(CROP_V - c.im.naturalHeight * c.scale, c.oy)); }
   function cropDraw() {
@@ -1899,14 +1902,14 @@
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     cv.addEventListener('wheel', (e) => { e.preventDefault(); if (CROP) cropZoom((CROP.scale / CROP.min) * (e.deltaY < 0 ? 1.08 : 1 / 1.08), CROP_V / 2, CROP_V / 2); }, { passive: false });
   }
-  function startPicPick() {
+  function startPicPick(from) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
     inp.onchange = async () => {
       const f = inp.files && inp.files[0]; if (!f) return;
       try {
         const im = await loadImage(f);
         const min = Math.max(CROP_V / im.naturalWidth, CROP_V / im.naturalHeight);
-        CROP = { im, min, scale: min, ox: (CROP_V - im.naturalWidth * min) / 2, oy: (CROP_V - im.naturalHeight * min) / 2, saving: false };
+        CROP = { im, min, scale: min, ox: (CROP_V - im.naturalWidth * min) / 2, oy: (CROP_V - im.naturalHeight * min) / 2, saving: false, from: from === 'profile' ? 'profile' : 'settings' };
         S.sheet = 'crop'; render(); setTimeout(initCrop, 0); setTimeout(initCrop, 120);
       } catch { toast('Couldn’t read that photo. Try a JPG or PNG'); }
     };
@@ -1922,11 +1925,11 @@
       for (let i = 0; i < 5; i++) { blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', q)); if (blob && blob.size <= 200 * 1024) break; q -= 0.1; }
       const id = await upload(blob, 'image/jpeg', 'avatar');
       act({ t: 'profile.pic', mediaId: id });
-      CROP = null; S.sheet = 'settings'; render(); toast('Profile picture saved ✨');
+      const fromP = c.from === 'profile'; CROP = null; S.sheet = fromP ? null : 'settings'; render(); toast('Profile picture saved ✨');
     } catch (e) { c.saving = false; toast(e.message || 'Couldn’t save that picture'); render(); }
   }
   function cropSheet() {
-    const back = () => { CROP = null; S.sheet = 'settings'; render(); };
+    const back = () => { const fromP = CROP && CROP.from === 'profile'; CROP = null; S.sheet = fromP ? null : 'settings'; render(); };
     const c = CROP; if (!c) return null;
     return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg') && !c.saving) back(); } },
       h('div', { class: 'sheet stack center' },
@@ -1935,7 +1938,7 @@
         h('div', { class: 'crop-wrap' }, h('canvas', { id: 'crop-cv', width: CROP_V, height: CROP_V }), h('div', { class: 'crop-ring' })),
         h('input', { id: 'crop-zoom', type: 'range', min: '1', max: '4', step: '0.01', value: String(c.scale / c.min), class: 'crop-slider', 'aria-label': 'Zoom', oninput: (e) => cropZoom(Number(e.target.value), CROP_V / 2, CROP_V / 2) }),
         h('button', { class: 'btn primary', disabled: c.saving, onclick: savePic }, c.saving ? 'Saving…' : 'Save picture'),
-        h('button', { class: 'btn ghost', disabled: c.saving, onclick: startPicPick }, 'Choose a different photo')));
+        h('button', { class: 'btn ghost', disabled: c.saving, onclick: () => startPicPick(c.from) }, 'Choose a different photo')));
   }
   function picSettings(me) {
     return h('div', { class: 'card stack center picset' },
@@ -1945,6 +1948,106 @@
         h('button', { class: 'btn soft small', onclick: startPicPick }, me.pic ? 'Change photo' : 'Add a photo'),
         me.pic ? h('button', { class: 'btn ghost small', onclick: () => { act({ t: 'profile.pic' }); toast('Back to your emoji'); } }, 'Remove') : null),
       h('p', { class: 'muted small' }, me.pic ? 'Your person sees this instead of your emoji.' : 'Pick one from your phone. Otherwise your emoji shows.'));
+  }
+
+
+  // ---------- profile tab ----------
+  const pfDur = (sec) => { const m = Math.floor((sec || 0) / 60); const hh = Math.floor(m / 60); return hh ? hh + ' h ' + (m % 60) + ' min' : m + ' min'; };
+  const pfDay = (ms) => (ms ? new Date(T.toMs(ms)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+  // playtime: while the app is on screen, tell the server every 30 seconds how long it has been open (and on which screen)
+  let playLast = Date.now();
+  function playBeat() {
+    const n = Date.now(); const s = Math.min(Math.round((n - playLast) / 1000), 45); playLast = n;
+    if (s >= 1 && S.room && S.room.partner) tx({ t: 'prof.beat', s, v: view() });
+  }
+  setInterval(() => { if (document.visibilityState === 'visible') playBeat(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') playLast = Date.now(); else playBeat(); });
+  function profOpen() { if (S.room && S.room.partner) tx({ t: 'prof.open' }); }
+  setInterval(() => { if (document.visibilityState === 'visible' && view() === 'profile') profOpen(); }, 30000);
+
+  function startBannerPick() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      S.bannerBusy = true; render();
+      try {
+        const im = await loadImage(f);
+        const W = 1200, Hh = 400; const c = document.createElement('canvas'); c.width = W; c.height = Hh;
+        const k = Math.max(W / im.naturalWidth, Hh / im.naturalHeight); const sw = W / k, sh = Hh / k;
+        const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+        g.drawImage(im, (im.naturalWidth - sw) / 2, (im.naturalHeight - sh) / 2, sw, sh, 0, 0, W, Hh);
+        let q = 0.85, blob = null;
+        for (let i = 0; i < 6; i++) { blob = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', q)); if (blob && blob.size <= 380 * 1024) break; q -= 0.1; }
+        if (!blob || blob.size > 400 * 1024) throw new Error('That photo is too detailed. Try another one');
+        const id = await upload(blob, 'image/jpeg', 'banner');
+        act({ t: 'profile.banner', mediaId: id }); toast('Banner saved ✨');
+      } catch (e) { toast(e.message || 'Couldn’t read that photo. Try a JPG or PNG'); }
+      S.bannerBusy = false; render();
+    };
+    inp.click();
+  }
+  function postComment(on) {
+    const text = (S.draft['pf-comment'] || '').trim(); if (!text) return;
+    if (!tx({ t: 'prof.comment', on, text })) return toast('Reconnecting… try again in a second');
+    S.draft['pf-comment'] = ''; render();
+  }
+  function profile(r) {
+    const mine = S.profWho !== 'partner'; const p = mine ? r.me : r.partner; const slot = mine ? r.slot : (r.slot === 'a' ? 'b' : 'a');
+    const st = r.stats; const ps = S.profStats; const pl = ps && ps.play ? ps.play[slot] : null;
+    const bu = p.banner ? mediaUrl(p.banner) : null;
+    const tile = (n, l) => h('div', { class: 'pf-stat' }, h('span', { class: 'n' }, String(n)), h('span', { class: 'l' }, l));
+    const days = st.since ? Math.max(0, Math.floor((Date.now() + S.skew - st.since) / 86400000)) : 0;
+    const played = st.games.reduce((n, g) => n + g.played, 0), won = st.games.reduce((n, g) => n + g[slot], 0);
+    const lv = r.lvl; const streak = (r.daily && r.daily.streak) || 0;
+    const gt = pl ? Object.entries(pl.g) : [];
+    const gameSec = gt.filter(([k]) => GAME_VIEWS.includes(k)).reduce((n, [, v2]) => n + v2, 0);
+    const chatSec = pl ? (pl.g.chat || 0) : 0;
+    const tiles = gameTiles(r);
+    const top = gt.filter(([k]) => GAME_VIEWS.includes(k)).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const comments = ((r.pcomments && r.pcomments[slot]) || []).slice().reverse();
+    const person = (s2) => (s2 === r.slot ? r.me : r.partner);
+    return h('div', { class: 'stack' }, topBar(r),
+      h('div', { class: 'pf-toggle' },
+        h('button', { class: mine ? 'on' : '', onclick: () => { S.profWho = 'me'; S.bioEdit = false; render(); } }, '🙋 My profile'),
+        h('button', { class: mine ? '' : 'on', onclick: () => { S.profWho = 'partner'; S.bioEdit = false; render(); } }, nameTag(r.partner))),
+      h('div', { class: 'pf-head' },
+        h('div', { class: 'pf-banner', style: '--c:' + p.color }, bu ? h('img', { src: bu, alt: '' }) : null,
+          mine ? h('button', { class: 'pf-edit', disabled: !!S.bannerBusy, onclick: startBannerPick }, S.bannerBusy ? 'Saving…' : '📷 ' + (p.banner ? 'Change banner' : 'Add banner')) : null,
+          mine && p.banner ? h('button', { class: 'pf-edit l', onclick: () => { act({ t: 'profile.banner' }); toast('Banner removed'); } }, 'Remove') : null),
+        h('div', { class: 'pf-av', style: '--c:' + p.color }, avatar(p, 'big'), mine ? h('button', { class: 'pf-avedit', 'aria-label': 'Change picture', onclick: () => startPicPick('profile') }, '📷') : null)),
+      h('div', { class: 'pf-name' }, h('h2', null, p.name), h('span', { class: 'streak' }, 'Lv ' + (lv ? lv.level : 1)),
+        mine ? null : h('span', { class: 'muted small' }, p.online ? 'here now' : 'was here ' + seenAt(p.lastSeen))),
+      (mine && S.bioEdit)
+        ? h('div', { class: 'card pf-compose' }, h('label', { class: 'lbl' }, 'Your bio'),
+          field('pf-bio', { multiline: true, max: 300, placeholder: 'Tell ' + r.partner.name + ' about you…' }),
+          h('p', { class: 'muted small' }, 'Up to 300 characters'),
+          h('div', { class: 'row', style: 'gap:10px' },
+            h('button', { class: 'btn primary small', onclick: () => { act({ t: 'profile.bio', bio: S.draft['pf-bio'] || '' }); S.bioEdit = false; render(); toast('Bio saved ✨'); } }, 'Save'),
+            h('button', { class: 'btn ghost small', onclick: () => { S.bioEdit = false; render(); } }, 'Cancel')))
+        : h('div', { class: 'card stack' },
+          p.bio ? h('div', { class: 'pf-bio' }, p.bio) : h('p', { class: 'muted' }, mine ? 'Add a little bio so ' + r.partner.name + ' can see what’s on your mind 💭' : p.name + ' hasn’t written a bio yet.'),
+          mine ? h('button', { class: 'btn soft small', onclick: () => { S.draft['pf-bio'] = p.bio || ''; S.bioEdit = true; render(); } }, p.bio ? 'Edit bio' : 'Write a bio') : null),
+      h('div', { class: 'card stack' }, h('b', null, '📊 Stats'),
+        h('div', { class: 'pf-stats' },
+          tile(ps ? ps.msgs[slot] : '…', '💬 Messages sent'), tile(st.hearts[slot], '💗 Hearts sent'),
+          tile(played, '🎮 Games played'), tile(won, '🏆 Games won'),
+          tile(streak ? streak + (streak === 1 ? ' day' : ' days') : '—', '🔥 Streak'), tile(lv ? 'Lv ' + lv.level : '—', '⭐ ' + (lv ? lv.title : 'Couple level')),
+          tile(days, '💞 Days together'), tile(pfDay(p.since || st.since), '🗓️ Member since'))),
+      h('div', { class: 'card stack' }, h('b', null, '⏱️ Playtime'),
+        h('div', { style: 'font-size:28px;font-weight:800' }, pl ? pfDur(pl.t) : '…'),
+        h('p', { class: 'muted small' }, 'Time ' + (mine ? 'you’ve' : p.name + ' has') + ' spent in Our Room (counted while the app is open on screen). Tracking started with this update.'),
+        pl && pl.t > 0 ? h('div', { class: 'stack', style: 'gap:8px' },
+          [['🎮 In games', gameSec], ['💬 In chat', chatSec]].map(([l, sec]) => h('div', { class: 'stack', style: 'gap:4px' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, l), h('b', null, pfDur(sec))), h('div', { class: 'pf-bar' }, h('i', { style: 'width:' + Math.min(100, Math.round(100 * sec / pl.t)) + '%' })))),
+          top.length ? h('p', { class: 'muted small' }, 'Most played: ' + top.map(([k, sec]) => { const tl = tiles.find((x) => x.v === k); return (tl ? tl.e + ' ' + tl.t : k) + ' (' + pfDur(sec) + ')'; }).join(' · ')) : null) : null),
+      h('div', { class: 'card stack' }, h('b', null, '📝 Comment wall'),
+        h('div', { class: 'pf-compose' },
+          field('pf-comment', { multiline: true, max: 500, placeholder: mine ? 'Write on your own wall…' : 'Write something sweet for ' + p.name + '…' }),
+          h('button', { class: 'btn primary small', style: 'align-self:flex-end', onclick: () => postComment(slot) }, 'Post 💌')),
+        comments.length ? h('div', null, comments.map((c) => { const au = person(c.by); return h('div', { class: 'pf-cm' }, avatar({ ...au, online: undefined }, 'sm'),
+          h('div', { class: 'bd' }, h('div', { class: 'who' }, h('b', null, au.name), seenAt(c.at)), h('p', null, c.text)),
+          (c.by === r.slot || mine) ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => { if (confirm('Delete this comment?')) act({ t: 'prof.del', on: slot, id: c.id }); } }, '🗑️') : null); }))
+          : h('p', { class: 'muted small center' }, 'No comments yet. Be the first to write something 💕')),
+      tabbar(r));
   }
 
   // ----- time zone setting -----
@@ -2033,7 +2136,7 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, games, stats, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt, cards: cardsView }[v] || home)(r);
+    return ({ home, games, stats, profile, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt, cards: cardsView }[v] || home)(r);
   }
   function connBanner() {
     if (!(S.session || S.room)) return null;

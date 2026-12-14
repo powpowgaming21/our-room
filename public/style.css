@@ -192,7 +192,7 @@ body.chatting #app>div{flex:1;min-height:0;display:flex;flex-direction:column}
 /* ---------- tabs, games screen, stats ---------- */
 #app{padding-bottom:calc(96px + var(--safe-b))}
 body.chatting #app{padding-bottom:0}
-.tabbar{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:520px;display:grid;grid-template-columns:repeat(3,1fr);
+.tabbar{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:520px;display:grid;grid-template-columns:repeat(4,1fr);
   background:rgba(27,18,22,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:6px 8px calc(8px + var(--safe-b));z-index:15}
 .tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-radius:14px;background:transparent;color:var(--muted);font-size:13px;font-weight:700}
 .tab .te{font-size:24px;line-height:1.1;filter:grayscale(.6);opacity:.8}
@@ -766,3 +766,33 @@ button.uno-card:not(.dim):active{transform:translateY(-6px)}
 .tz-row b{display:block;font-size:15px}
 .tz-sub{display:block}
 .tz-time{font-variant-numeric:tabular-nums;font-weight:600;font-size:14px;white-space:nowrap}
+
+/* ---------- profile tab ---------- */
+.pf-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:18px;padding:5px}
+.pf-toggle button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:14px;background:transparent;color:var(--muted);font-weight:700;font-size:15px;overflow:hidden;white-space:nowrap}
+.pf-toggle button.on{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#16101a}
+.pf-head{position:relative;border-radius:24px;overflow:visible;margin-bottom:46px}
+.pf-banner{position:relative;height:130px;border-radius:24px;overflow:hidden;background:linear-gradient(135deg,var(--c,var(--accent)),var(--card2) 85%);border:1px solid var(--line)}
+.pf-banner img{width:100%;height:100%;object-fit:cover;display:block}
+.pf-edit{position:absolute;right:10px;bottom:10px;min-height:36px;padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.55);color:#fff;font-weight:700;font-size:13px;border:1px solid rgba(255,255,255,.2)}
+.pf-edit.l{right:auto;left:10px}
+.pf-av{position:absolute;left:16px;bottom:-44px}
+.pf-av .av.big{width:96px;height:96px;margin:0;border-color:var(--c);box-shadow:0 0 0 4px var(--bg)}
+.pf-avedit{position:absolute;right:-6px;bottom:-4px;width:36px;height:36px;border-radius:50%;background:var(--accent);color:#16101a;font-size:16px;display:grid;place-items:center;border:3px solid var(--bg)}
+.pf-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pf-name h2{margin:0}
+.pf-bio{white-space:pre-wrap;word-break:break-word;line-height:1.4}
+.pf-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pf-stat{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.pf-stat .n{font-size:21px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-stat .l{font-size:12.5px;color:var(--muted)}
+.pf-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.pf-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:99px}
+.pf-cm{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.pf-cm:first-child{border-top:0}
+.pf-cm .bd{flex:1;min-width:0}
+.pf-cm .who{font-size:13px;color:var(--muted)}
+.pf-cm .who b{color:var(--text);margin-right:6px}
+.pf-cm p{margin:2px 0 0;white-space:pre-wrap;word-break:break-word}
+.pf-cm .x{flex:none;min-width:36px;min-height:36px;border-radius:10px;background:transparent;color:var(--muted);font-size:16px}
+.pf-compose{display:flex;flex-direction:column;gap:8px}
