@@ -3,8 +3,8 @@
   // ---------- tiny helpers ----------
   const EMOJIS = ['🌸','🦊','🐻','🐱','🐶','🐰','🐼','🦋','🌙','⭐','🍓','🍑','🍒','🌻','🐙','🦄','🐸','🍄','🌈','🔥','🐧','🦉','🫧','🍉'];
   const COLORS = ['#ff8a7a','#ffb36b','#f4d35e','#8fd694','#6fd3d0','#7fb5ff','#b79cff','#ff8fc7'];
-  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'cards', 'profile'];
-  const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt'];
+  const VIEWS = ['home', 'games', 'stats', 'pet', 'notes', 'watch', 'daily', 'wyr', 'q21', 'ttt', 'c4', 'rps', 'chat', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'bingo', 'cards', 'profile'];
+  const GAME_VIEWS = ['wyr', 'q21', 'ttt', 'c4', 'rps', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'dg', 'tv', 'td', 'ml', 'er', 'uno', 'tt', 'bingo'];
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -705,6 +705,7 @@
     const p = r.partner; const mine = (s) => s === r.slot;
     const td0 = r.td || {}; const dg0 = r.dg || {};
     return [
+      { v: 'bingo', e: '🎱', t: 'Bingo', d: 'Call numbers, get a line, shout BINGO!', b: r.bingo && !r.bingo.winner && r.bingo.turn === r.slot ? 'Your turn' : null, n: true },
       { v: 'uno', e: '🎴', t: 'Uno', d: 'Match colours, skips & wilds', b: r.uno && !r.uno.winner && mine(r.uno.turn) ? 'Your turn' : null, n: true },
       { v: 'er', e: '🧩', t: 'Emoji riddles', d: 'Guess the movie, song or phrase', b: r.er && !r.er.over && !r.er.solved && !r.er.out ? (r.er.partner.solved ? p.name + ' got it' : null) : null, n: true },
       { v: 'tt', e: '🤥', t: 'Two truths & a lie', d: 'Spot the fib', b: r.tt && ((r.tt.phase === 'write' && r.tt.iAmTeller) || (r.tt.phase === 'guess' && !r.tt.iAmTeller)) ? 'Your turn' : null, n: true },
@@ -1120,6 +1121,50 @@
     if (myTurn && g.drew) parts.push(h('button', { class: 'btn soft', onclick: () => act({ t: 'uno.pass' }) }, 'Pass →'));
     if (g.winner && g.partnerHand && g.partnerHand.length) parts.push(h('p', { class: 'muted small center' }, p.name + ' still had: ' + g.partnerHand.map(unoLabel).join(', ')));
     parts.push(h('p', { class: 'muted small center' }, 'Only you can see your cards. Skip, reverse, +2 and +4 give you another turn.'));
+    return h('div', { class: 'stack' }, parts);
+  }
+
+
+  // ----- bingo -----
+  const BG_COL = ['#5cc8ff', '#ff7d7d', '#f4d35e', '#8fd694', '#c39bff'];
+  const bgLetter = (n) => (n <= 15 ? 'B' : n <= 30 ? 'I' : n <= 45 ? 'N' : n <= 60 ? 'G' : 'O');
+  function bingo(r) {
+    const g = r.bingo; const p = r.partner; const me = r.slot; const them = me === 'a' ? 'b' : 'a';
+    const myTurn = g.turn === me && !g.winner;
+    const called = new Set(g.called);
+    const win = new Set(g.winner ? g.winLine || [] : []);
+    const cell = (i) => {
+      const n = g.card[i]; const free = i === 12; const marked = g.marks[i]; const isCalled = free || called.has(n);
+      return h('button', { class: 'bg-cell' + (marked ? ' on' : '') + (!marked && isCalled && !g.winner ? ' ready' : '') + (win.has(i) ? ' win' : '') + (free ? ' free' : ''),
+        'aria-label': free ? 'Free space' : bgLetter(n) + ' ' + n + (marked ? ', marked' : ''), disabled: !!g.winner || free,
+        onclick: () => { if (!isCalled) return toast(bgLetter(n) + '-' + n + ' hasn’t been called yet'); act({ t: 'bingo.mark', i }); } }, free ? '★' : String(n));
+    };
+    const parts = [back('Bingo'),
+      h('div', { class: 'score' },
+        h('div', { class: 's', style: '--c:' + r.me.color }, h('b', null, g.score[me]), h('span', null, r.me.name)),
+        h('div', { class: 's' }, h('b', null, 'Game ' + g.round), h('span', null, g.left + ' left')),
+        h('div', { class: 's', style: '--c:' + p.color }, h('b', null, g.score[them]), h('span', null, p.name)))];
+    if (g.winner) {
+      parts.push(h('div', { class: 'banner ' + (g.winner === me ? 'good' : 'warm') + ' pop' }, g.winner === me ? 'BINGO! You win! 🎉' : 'BINGO! ' + p.name + ' wins this one! 🎉'));
+      parts.push(h('button', { class: 'btn primary', onclick: () => act({ t: 'bingo.again' }) }, 'Rematch 🔁'));
+    } else {
+      parts.push(h('div', { class: 'banner' + (myTurn ? ' good' : '') }, myTurn ? 'Your turn to call a number' : 'Waiting for ' + p.name + ' to call…'));
+    }
+    parts.push(h('div', { class: 'bg-call' },
+      g.last ? h('div', { class: 'bg-ball', style: '--bc:' + BG_COL['BINGO'.indexOf(g.last.l)] }, h('small', null, g.last.l), h('b', null, String(g.last.n))) : h('div', { class: 'bg-ball empty' }, h('small', null, '🎱'), h('b', null, '?')),
+      h('div', { class: 'bg-call-side' },
+        h('span', { class: 'muted small' }, g.last ? 'Last number called' : 'No numbers yet'),
+        !g.winner ? h('button', { class: 'btn primary', disabled: !myTurn, onclick: () => act({ t: 'bingo.call' }) }, myTurn ? '🎱 Call number' : p.name + '’s turn') : null)));
+    parts.push(h('div', { class: 'bg-card' }, h('div', { class: 'bg-head' }, [...'BINGO'].map((l, k) => h('span', { style: '--bc:' + BG_COL[k] }, l))), h('div', { class: 'bg-grid' }, [...Array(25).keys()].map(cell))));
+    if (!g.winner) parts.push(
+      h('button', { class: 'btn bg-bingo', onclick: () => act({ t: 'bingo.claim' }) }, 'BINGO! 🎉'),
+      h('button', { class: 'btn ghost small bg-auto' + (g.auto ? ' on' : ''), onclick: () => act({ t: 'bingo.auto', on: !g.auto }) }, (g.auto ? '☑️' : '⬜') + ' Auto-mark called numbers'));
+    parts.push(h('div', { class: 'card bg-partner' },
+      h('div', { class: 'bg-mini' }, [...Array(25).keys()].map((i) => h('i', { class: g.partnerMarks[i] ? 'on' : '' }))),
+      h('div', { class: 'grow' }, h('b', null, p.name + '’s card'), h('div', { class: 'muted small' }, g.partnerMarked + ' of 25 marked'))));
+    if (g.called.length) parts.push(h('div', { class: 'card stack' }, h('b', null, 'Called numbers (' + g.called.length + ')'),
+      h('div', { class: 'bg-hist' }, g.called.slice().reverse().map((n, k) => h('span', { class: 'bg-chip' + (k === 0 ? ' last' : ''), style: '--bc:' + BG_COL['BINGO'.indexOf(bgLetter(n))] }, h('small', null, bgLetter(n)), String(n))))));
+    parts.push(h('p', { class: 'muted small center' }, 'Take turns calling numbers. Tap a number on your card once it’s been called. Get a full row, column or diagonal, then press BINGO!'));
     return h('div', { class: 'stack' }, parts);
   }
 
@@ -2148,7 +2193,7 @@
     const r = S.room;
     if (!r.partner) return lobby(r);
     const v = view();
-    return ({ home, games, stats, profile, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt, cards: cardsView }[v] || home)(r);
+    return ({ home, games, stats, profile, pet, notes: notesView, watch, daily, wyr, q21, ttt, c4, rps, chat, wd, hm, mm, bs, db, ck, dg, tv, td, ml, er, uno, tt, bingo, cards: cardsView }[v] || home)(r);
   }
   function connBanner() {
     if (!(S.session || S.room)) return null;

@@ -20,7 +20,7 @@ const GIF_MAX_BYTES = 3 * 1024 * 1024;
 const BANNER_MAX_BYTES = 400 * 1024;
 const BIO_MAX = 300, COMMENT_MAX = 500, PC_KEEP = 100, PC_SHOW = 50;
 // screens whose time is tracked on the profile (games, chat, the rest)
-const PLAY_KEYS = ['home','games','stats','pet','notes','watch','daily','wyr','q21','ttt','c4','rps','chat','wd','hm','mm','bs','db','ck','dg','tv','td','ml','er','uno','tt','cards','profile'];
+const PLAY_KEYS = ['home','games','stats','pet','notes','watch','daily','wyr','q21','ttt','c4','rps','chat','wd','hm','mm','bs','db','ck','dg','tv','td','ml','er','uno','tt','bingo','cards','profile'];
 const PIN_MAX = 20;
 // built-in sticker pack: public/stickers/<key>.svg (drawn by tools/make-stickers.js)
 const STICKERS = ['love-you', 'miss-you', 'hug', 'kiss', 'heart-eyes', 'big-heart', 'good-morning', 'good-night', 'thinking-of-you', 'coffee', 'sorry', 'yay', 'hmph', 'call-me', 'counting-days', 'lol'];
@@ -143,7 +143,7 @@ function createApp(opts = {}) {
       Object.assign(v, G3.views(room, slot));
       v.stats = G2.stats(room);
       { const gm = room.games; const row = (name, e, sc) => ({ name, e, played: sc.a + sc.b + (sc.d || 0), a: sc.a, b: sc.b, d: sc.d || 0 });
-        v.stats.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score));
+        v.stats.games.push(row('Uno', '🎴', gm.uno.score), row('Emoji riddles', '🧩', gm.er.score), row('Bingo', '🎱', gm.bingo.score));
         v.stats.together.tt = { fooled: gm.tt.fooled, caught: gm.tt.caught }; }
       Object.assign(v, X.views(room, slot, t));
       Object.assign(v, K.view(room, slot, t));
