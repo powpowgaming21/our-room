@@ -141,7 +141,7 @@ function view(room, slot, t) {
 function playSig(room) {
   const g = room.games || {}; let n = 0;
   const sc = (x) => (x ? (x.a || 0) + (x.b || 0) + (x.d || 0) + (x.t || 0) : 0);
-  for (const k of ['ttt', 'c4', 'rps', 'q21', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'uno', 'er']) n += sc(g[k] && g[k].score);
+  for (const k of ['ttt', 'c4', 'rps', 'q21', 'wd', 'hm', 'mm', 'bs', 'db', 'ck', 'uno', 'er', 'bingo']) n += sc(g[k] && g[k].score);
   if (g.wyr) n += g.wyr.total || 0; if (g.ml) n += g.ml.total || 0;
   if (g.dg) n += sc(g.dg.score); if (g.tv) n += sc(g.tv.asked);
   if (g.td) n += ['a', 'b'].reduce((s, k) => s + ((g.td.count[k] || {}).truth || 0) + ((g.td.count[k] || {}).dare || 0), 0);

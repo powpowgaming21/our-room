@@ -182,13 +182,101 @@ function ttView(room, slot) {
   return { round: g.round, iAmTeller: teller, phase: g.phase, items: g.items, lie: teller || g.phase === 'done' ? g.lie : null, guess: g.guess, fooled: g.fooled, caught: g.caught };
 }
 
+
+// ================= Bingo =================
+// 75-ball bingo: each player gets a random 5x5 card (columns B 1-15, I 16-30, N 31-45, G 46-60, O 61-75, FREE centre).
+// Players take turns calling a random unused number; a line (row, column or diagonal) of called numbers wins.
+const BG_LINES = (() => {
+  const L = [];
+  for (let r = 0; r < 5; r++) L.push([0, 1, 2, 3, 4].map((c) => r * 5 + c));
+  for (let c = 0; c < 5; c++) L.push([0, 1, 2, 3, 4].map((r) => r * 5 + c));
+  L.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
+  return L;
+})();
+const bgLetter = (n) => (n <= 15 ? 'B' : n <= 30 ? 'I' : n <= 45 ? 'N' : n <= 60 ? 'G' : 'O');
+function bgCard() {
+  const card = [];
+  for (let c = 0; c < 5; c++) {
+    const pool = shuffle([...Array(15).keys()].map((i) => c * 15 + i + 1)).slice(0, 5);
+    for (let r = 0; r < 5; r++) card[r * 5 + c] = pool[r];
+  }
+  card[12] = 0;
+  return card;
+}
+const bgMarks0 = () => { const m = Array(25).fill(false); m[12] = true; return m; };
+function newBingo(starter, round, score, auto) {
+  return { round, starter, turn: starter, cards: { a: bgCard(), b: bgCard() }, marks: { a: bgMarks0(), b: bgMarks0() },
+    called: [], winner: null, winLine: null, score: score || { a: 0, b: 0 }, auto: auto || { a: false, b: false } };
+}
+const bgCalled = (g, n) => n === 0 || g.called.includes(n);
+function bgAuto(g) { // auto-mark: every called number on an auto player's card is marked for them
+  for (const s of ['a', 'b']) if (g.auto[s]) g.cards[s].forEach((n, i) => { if (bgCalled(g, n)) g.marks[s][i] = true; });
+}
+// a line counts when every cell in it holds a called number and is marked on the player's card
+function bgWinLine(g, slot) {
+  const card = g.cards[slot], marks = g.marks[slot];
+  return BG_LINES.find((L) => L.every((i) => marks[i] && bgCalled(g, card[i]))) || null;
+}
+function bingo(room, slot, msg) {
+  const g = room.games.bingo; const p = other(slot);
+  switch (msg.t) {
+    case 'bingo.call': {
+      if (g.winner) return 'This game is over. Start a rematch!';
+      if (g.turn !== slot) return 'Wait for your turn';
+      const left = []; for (let n = 1; n <= 75; n++) if (!g.called.includes(n)) left.push(n);
+      if (!left.length) return 'Every number has been called';
+      g.called.push(pick(left)); bgAuto(g); g.turn = p; return null;
+    }
+    case 'bingo.mark': {
+      if (g.winner) return 'This game is over';
+      const i = msg.i | 0; if (i < 0 || i > 24 || i === 12) return 'That spot can’t be changed';
+      const n = g.cards[slot][i];
+      if (!g.called.includes(n)) return bgLetter(n) + '-' + n + ' hasn’t been called yet';
+      g.marks[slot][i] = !g.marks[slot][i]; return null;
+    }
+    case 'bingo.auto': {
+      g.auto[slot] = !!msg.on;
+      if (g.auto[slot] && !g.winner) bgAuto(g);
+      return null;
+    }
+    case 'bingo.claim': {
+      if (g.winner) return 'This game is already over';
+      const L = bgWinLine(g, slot);
+      if (!L) {
+        // gentle hint: is there a line of called numbers that just isn't marked?
+        const card = g.cards[slot];
+        const unmarked = BG_LINES.some((l) => l.every((i) => bgCalled(g, card[i])));
+        return unmarked ? 'You have a line! Tap those numbers to mark them, then press BINGO! 😊' : 'Not yet! Keep going 💪';
+      }
+      g.winner = slot; g.winLine = L; g.score[slot]++; return null;
+    }
+    case 'bingo.again': {
+      if (!g.winner) return 'Finish this game first';
+      room.games.bingo = newBingo(other(g.starter), g.round + 1, g.score, g.auto); return null;
+    }
+  }
+  return 'Unknown action';
+}
+function bingoView(room, slot) {
+  const g = room.games.bingo; const p = other(slot);
+  const last = g.called.length ? g.called[g.called.length - 1] : null;
+  return {
+    round: g.round, turn: g.turn, card: g.cards[slot], marks: g.marks[slot], called: g.called,
+    last: last == null ? null : { n: last, l: bgLetter(last) }, left: 75 - g.called.length,
+    winner: g.winner, winLine: g.winLine, score: g.score, auto: !!g.auto[slot],
+    partnerMarks: g.marks[p], partnerMarked: g.marks[p].filter(Boolean).length,
+    partnerCard: g.winner ? g.cards[p] : null,
+  };
+}
+
 function ensureGames(room) {
   const gm = room.games || (room.games = {});
   if (!gm.er) gm.er = newEr(1, null);
   if (!gm.uno) gm.uno = newUno('a', 1, null);
   if (!gm.tt) gm.tt = newTt('a', 1, null);
+  if (!gm.bingo) gm.bingo = newBingo('a', 1, null, null);
 }
-const PREFIX = { er, uno, tt };
+const PREFIX = { er, uno, tt, bingo };
 function handle(room, slot, msg, t) { const fn = PREFIX[msg.t.split('.')[0]]; if (!fn) return undefined; ensureGames(room); return fn(room, slot, msg, t); }
-function views(room, slot) { ensureGames(room); return { er: erView(room, slot), uno: unoView(room, slot), tt: ttView(room, slot) }; }
+function views(room, slot) { ensureGames(room); return { er: erView(room, slot), uno: unoView(room, slot), tt: ttView(room, slot), bingo: bingoView(room, slot) }; }
 module.exports = { ensureGames, handle, views, PREFIX, RIDDLES, unoDeck, playable, norm };
