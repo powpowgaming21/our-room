@@ -2,16 +2,39 @@
 // Little characters + crates. Everything is decided here; the phone only asks.
 // Crates come from: each couple level-up (both of you), every 5 games you win, and every 7-day daily streak.
 const crypto = require('crypto');
-const C = require('../public/chars');
+const L2 = require('../public/chars');  // old 2D wardrobe: kept for the no-WebGL fallback and for migrating old items
+const C = require('../public/chars3d'); // 3D wardrobe (Studio Polyport models)
 const STARTER_CRATES = 2;
 const WIN_STEP = 5, STREAK_STEP = 7;
 const other = (s) => (s === 'a' ? 'b' : 'a');
 
-function blank(wins) { return { owned: { tee: 1 }, crates: STARTER_CRATES, shards: 0, look: { ...C.DEFAULT_LOOK }, winsDone: Math.floor((wins || 0) / WIN_STEP), streakKey: null, opened: 0 }; }
+function blank(wins, s) { return { owned: {}, crates: STARTER_CRATES, shards: 0, look: { ...C.DEFAULT[s === 'b' ? 'F' : 'M'] }, look2d: { ...L2.DEFAULT_LOOK }, v3: 1, winsDone: Math.floor((wins || 0) / WIN_STEP), streakKey: null, opened: 0 }; }
+// one-time move from the 2D characters to 3D: additive (the old items and look are kept under legacy/look2d),
+// matching items carry over, the rest come back as shards at their shop price, crates and progress stay.
+function migrate(c, s) {
+  if (c.v3) return false;
+  const oldOwned = c.owned || {}; const owned = {}; let refund = 0;
+  for (const [id, n] of Object.entries(oldOwned)) {
+    const it = L2.BY_ID[id]; if (!it || it.free) continue;
+    const to = C.MIGRATE[id];
+    if (to) to.forEach((x) => { owned[x] = 1; }); else refund += C.COST[it.r] || 0;
+  }
+  c.legacy = { owned: oldOwned, look: c.look || null, refund };
+  c.look2d = c.look ? { ...c.look } : { ...L2.DEFAULT_LOOK };
+  const g = s === 'b' ? 'F' : 'M'; const look = { ...C.DEFAULT[g] };
+  const old = c.look || {};
+  const keep = (slot, id) => { const to = id && C.MIGRATE[id]; if (to) { const t = to.map((x) => C.BY_ID[x]).find((it) => it && C.fits(it, g)); if (t) look[slot] = t.id; } };
+  keep('glasses', old.glasses); keep('beard', g === 'M' ? old.extra : null); keep('bg', old.bg); keep('top', old.top);
+  c.owned = owned; c.shards = (c.shards || 0) + refund; c.look = look; c.v3 = 1;
+  return true;
+}
 // first time a room sees this feature: everyone gets starter crates, and old wins don't flood them with crates
 function ensure(room, winsOf) {
   if (!room.chars) room.chars = {};
-  for (const s of ['a', 'b']) if (room.members[s] && !room.chars[s]) room.chars[s] = blank(winsOf ? winsOf(s) : 0);
+  for (const s of ['a', 'b']) {
+    if (room.members[s] && !room.chars[s]) room.chars[s] = blank(winsOf ? winsOf(s) : 0, s);
+    else if (room.chars[s] && !room.chars[s].v3) migrate(room.chars[s], s);
+  }
   return room.chars;
 }
 // called after every accepted action: grants crates for new milestones; returns true if anything changed
@@ -36,8 +59,9 @@ function rollRarity() {
   return 'common';
 }
 function open(c) {
-  const r = module.exports.rollRarity();
-  const pool = C.ITEMS.filter((i) => i.r === r && !i.free);
+  const r = module.exports.rollRarity(); const g = (c.look && c.look.g) === 'F' ? 'F' : 'M';
+  let pool = C.ITEMS.filter((i) => i.r === r && !i.free && C.fits(i, g));
+  if (!pool.length) pool = C.ITEMS.filter((i) => i.r === r && !i.free);
   const it = pool[crypto.randomInt(pool.length)];
   c.crates--; c.opened++;
   const dup = !!c.owned[it.id];
@@ -46,20 +70,16 @@ function open(c) {
   return { id: it.id, r, dup, shards };
 }
 function cleanLook(look, owned) {
-  const L = look || {}; const out = {};
-  out.skin = C.hasBase('skin', L.skin) ? L.skin : C.DEFAULT_LOOK.skin;
-  out.hair = C.hasBase('hair', L.hair) ? L.hair : C.DEFAULT_LOOK.hair;
-  out.hairColor = C.hasBase('hairColor', L.hairColor) ? L.hairColor : C.DEFAULT_LOOK.hairColor;
-  out.eyes = C.hasBase('eyes', L.eyes) ? L.eyes : C.DEFAULT_LOOK.eyes;
-  out.brows = C.hasBase('brows', L.brows) ? L.brows : C.DEFAULT_LOOK.brows;
-  out.mouth = C.hasBase('mouth', L.mouth) ? L.mouth : C.DEFAULT_LOOK.mouth;
+  const L = look || {}; const g = L.g === 'F' ? 'F' : 'M'; const D = C.DEFAULT[g]; const out = { g };
+  for (const k of ['skin', 'face', 'eyes', 'hairColor', 'hair']) out[k] = C.hasBase(k, String(L[k] == null ? '' : L[k]), g) ? String(L[k]) : D[k];
   for (const [slot] of C.SLOTS) {
     const id = L[slot]; const it = id ? C.BY_ID[id] : null;
     if (id && (!it || it.slot !== slot)) return { err: 'That item doesn’t fit there' };
+    if (it && !C.fits(it, g)) return { err: it.name + ' doesn’t fit this body type' };
     if (it && !it.free && owned && !owned[id]) return { err: 'You don’t own ' + it.name + ' yet' };
     out[slot] = it ? id : null;
   }
-  if (!out.top) out.top = 'tee';
+  for (const s of ['top', 'bot', 'shoes']) if (!out[s]) out[s] = D[s];
   return { look: out };
 }
 function handle(room, slot, msg, ctx) {
@@ -83,9 +103,16 @@ function handle(room, slot, msg, ctx) {
 function view(room, slot) {
   const ch = room.chars || {}; const c = ch[slot]; const p = ch[other(slot)];
   if (!c) return null;
-  return { crates: c.crates, shards: c.shards, owned: c.owned, look: c.look, partnerLook: p ? p.look : null };
+  return { crates: c.crates, shards: c.shards, owned: c.owned, look: c.look, partnerLook: p ? p.look : null, look2d: c.look2d || null, partnerLook2d: p ? p.look2d || null : null, refunded: c.legacy ? c.legacy.refund : 0 };
 }
 
+function clean2d(L) {
+  const out = {}; const D = L2.DEFAULT_LOOK;
+  for (const k of ['skin', 'hair', 'hairColor', 'eyes', 'brows', 'mouth']) out[k] = L2.hasBase(k, L[k]) ? L[k] : D[k];
+  for (const [slot] of L2.SLOTS) { const it = L[slot] && L2.BY_ID[L[slot]]; out[slot] = it && it.slot === slot ? it.id : null; }
+  if (!out.top) out.top = 'tee';
+  return out;
+}
 // ---------- drawing: DiceBear avataaars, bundled (no outside calls) ----------
 let DB = null;
 async function dice() {
@@ -95,11 +122,11 @@ async function dice() {
 const svgCache = new Map();
 async function svgFor(params) {
   const raw = {}; for (const k of ['skin', 'hair', 'hairColor', 'eyes', 'brows', 'mouth', 'top', 'hat', 'glasses', 'extra', 'bg']) raw[k] = params.get(k) || null;
-  const L = cleanLook(raw, null).look || { ...C.DEFAULT_LOOK };
+  const L = clean2d(raw);
   const key = JSON.stringify(L);
   if (svgCache.has(key)) return svgCache.get(key);
   const { createAvatar, style } = await dice();
-  const top = C.BY_ID[L.top].art, hat = L.hat && C.BY_ID[L.hat].art, gl = L.glasses && C.BY_ID[L.glasses].art, ex = L.extra && C.BY_ID[L.extra].art, bg = L.bg && C.BY_ID[L.bg].art;
+  const top = L2.BY_ID[L.top].art, hat = L.hat && L2.BY_ID[L.hat].art, gl = L.glasses && L2.BY_ID[L.glasses].art, ex = L.extra && L2.BY_ID[L.extra].art, bg = L.bg && L2.BY_ID[L.bg].art;
   const o = {
     seed: 'our-room', skinColor: [L.skin], top: [hat ? hat.t : L.hair], hairColor: [L.hairColor], hatColor: [hat ? hat.hc : '262e33'],
     eyes: [L.eyes], eyebrows: [L.brows], mouth: [L.mouth], nose: ['default'],
@@ -113,4 +140,4 @@ async function svgFor(params) {
   svgCache.set(key, svg);
   return svg;
 }
-module.exports = { ensure, tick, handle, view, open, rollRarity, cleanLook, svgFor, STARTER_CRATES, WIN_STEP, STREAK_STEP };
+module.exports = { ensure, tick, handle, view, open, rollRarity, cleanLook, migrate, svgFor, STARTER_CRATES, WIN_STEP, STREAK_STEP };

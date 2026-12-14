@@ -1733,41 +1733,80 @@
     S.crate = { waiting: true }; act({ t: 'char.open' });
     setTimeout(() => { if (S.crate && S.crate.waiting) { S.crate = null; render(); } }, 6000);
   }
+  const C3 = window.OurRoom3D || { BASE: { g: [], skin: [], face: [], eyes: [], hairColor: [], hairM: [], hairF: [] }, SLOTS: [], ITEMS: [], BY_ID: {}, COST: {}, DEFAULT: { M: {}, F: {} }, PALS: [], CREDIT: '' };
+  const SKIN_SW = { 1: 'f6d3bd', 2: 'eebc9a', 3: 'd29a6e', 4: 'a8693f', 5: '6b4128' };
+  const EYE_SW = { 1: '5b8fd6', 2: '5fa36a', 3: '9a7b3c', 4: '6b4128', 5: '8a96a3' };
+  // the 3D viewer is a separate module, only fetched on the Profile tab / Customize sheet
+  let V3 = null; const V3live = new Set();
+  const load3d = () => V3 || (V3 = import('/char3d.js').catch((e) => { V3 = null; throw e; }));
+  function char3d(look, look2d, cls, opts) {
+    return h('div', { class: 'c3d ' + (cls || ''), 'data-c3d': opts && opts.fit ? String(opts.fit) : '1', 'data-look': JSON.stringify(look || null), 'data-l2': CHR.query(look2d || null) });
+  }
+  function fallback2d(el) { if (el.querySelector('img')) return; el.classList.add('flat'); const im = document.createElement('img'); im.src = el.dataset.l2; im.alt = ''; el.appendChild(im); }
+  function sync3d() {
+    for (const el of [...V3live]) if (!el.isConnected) { V3live.delete(el); if (el._v) el._v.dispose(); el._v = null; }
+    const els = document.querySelectorAll('[data-c3d]'); if (!els.length) return;
+    els.forEach((el) => {
+      const look = JSON.parse(el.dataset.look || 'null');
+      if (S.no3d) return fallback2d(el);
+      if (el._v) { el.classList.add('ready'); el._v.set(look); return; }
+      if (el._loading) return; el._loading = true;
+      load3d().then((m) => {
+        el._loading = false; if (!el.isConnected) return;
+        if (!m.supported()) { S.no3d = true; return fallback2d(el); }
+        el._v = m.mount(el, JSON.parse(el.dataset.look || 'null'), { fit: +el.dataset.c3d || 1, onFail: () => { if (el._v) el._v.dispose(); el._v = null; fallback2d(el); } }); V3live.add(el);
+      }).catch(() => { el._loading = false; S.no3d = true; fallback2d(el); });
+    });
+  }
   function openWardrobe() { const ch = S.room && S.room.chars; if (!ch) return; S.wd = { look: { ...ch.look }, tab: 'look' }; S.sheet = 'wardrobe'; render(); }
   function charCard(r, mine, p) {
     const ch = r.chars; if (!ch) return null;
-    const look = mine ? ch.look : ch.partnerLook;
+    const look = mine ? ch.look : ch.partnerLook; const l2 = mine ? ch.look2d : ch.partnerLook2d;
     return h('div', { class: 'card pf-char' },
-      h('img', { class: 'pf-char-img', src: CHR.query(look), alt: p.name + '’s character' }),
+      char3d(look, l2, 'pf-c3d'),
       h('div', { class: 'grow stack', style: 'gap:8px;min-width:0' },
         h('b', null, mine ? '🧍 My character' : '🧍 ' + p.name + '’s character'),
         mine ? h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
           h('button', { class: 'btn soft small', onclick: openWardrobe }, '👗 Customize'),
           h('button', { class: 'btn primary small', disabled: !ch.crates, onclick: openCrate }, '🎁 Open crate' + (ch.crates ? ' (' + ch.crates + ')' : ''))) : null,
-        mine ? h('span', { class: 'muted small' }, '💎 ' + ch.shards + ' shards · ' + Object.keys(ch.owned).length + ' items · earn crates by levelling up, every 5 wins and 7-day streaks')
-          : h('span', { class: 'muted small' }, 'Dressed up by ' + p.name)));
+        mine ? h('span', { class: 'muted small' }, '💎 ' + ch.shards + ' shards · ' + Object.keys(ch.owned).length + ' items · earn crates by levelling up, every 5 wins and 7-day streaks · drag to spin')
+          : h('span', { class: 'muted small' }, 'Dressed up by ' + p.name + ' · drag to spin')));
   }
+  function swatchOf(it) {
+    if (it.b) return it.b.length > 1 ? 'linear-gradient(135deg,#' + it.b[0] + ',#' + it.b[1] + ')' : '#' + it.b[0];
+    if (it.fx === 'gold') return 'linear-gradient(135deg,#fff1b8,#e8b64a 45%,#9c6b12)';
+    if (it.fx === 'neon') return 'radial-gradient(circle,#ff3df0,#1a0b2e 75%)';
+    if (it.fx === 'shade') return '#1b1b22';
+    const p = C3.PALS.find((x) => x[0] === (it.pal || it.tx)); return p ? p[2] : '#d9d4e4';
+  }
+  const SLOT_ICON = {}; C3.SLOTS.forEach(([k, , e]) => { SLOT_ICON[k] = e; });
   function wardrobe(r) {
-    const ch = r.chars; const W = S.wd; if (!ch || !W) return null; const L = W.look;
+    const ch = r.chars; const W = S.wd; if (!ch || !W) return null; const L = W.look; const g = L.g === 'F' ? 'F' : 'M';
     const close = () => { S.sheet = null; S.wd = null; render(); };
     const set = (k, v) => { L[k] = v; render(); };
-    const chips = (k, label) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'chips' }, CHR.BASE[k].map(([v, n]) => h('button', { class: 'chip' + (L[k] === v ? ' on' : ''), onclick: () => set(k, v) }, n))));
-    const swatch = (k, label) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'wd-sw' }, CHR.BASE[k].map(([v, n]) => h('button', { class: L[k] === v ? 'on' : '', style: '--sw:#' + v, 'aria-label': n, onclick: () => set(k, v) }))));
-    const tabs = [['look', 'Body & face', '🙂'], ...CHR.SLOTS];
+    const setG = (v) => { if (v === g) return; const D = C3.DEFAULT[v]; const keep = { skin: L.skin, eyes: L.eyes, hairColor: L.hairColor, bg: L.bg, glasses: L.glasses };
+      const own = (id) => id && (ch.owned[id] || (C3.BY_ID[id] && C3.BY_ID[id].free)); W.look = { ...D, ...keep, glasses: own(keep.glasses) ? keep.glasses : null, bg: own(keep.bg) ? keep.bg : null }; render(); };
+    const chips = (list, k, label, fn) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'chips' }, list.map(([v, n]) => h('button', { class: 'chip' + (L[k] === v ? ' on' : ''), onclick: () => (fn || set)(k === 'g' ? v : k, v) }, n))));
+    const swatch = (list, k, label, col) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'wd-sw' }, list.map(([v, n]) => h('button', { class: L[k] === v ? 'on' : '', style: '--sw:#' + (col ? col[v] : v), 'aria-label': n, onclick: () => set(k, v) }))));
+    const slots = C3.SLOTS.filter(([k]) => C3.ITEMS.some((i) => i.slot === k && (i.g === '*' || i.g === g)));
+    const tabs = [['look', 'Body', '🙂'], ...slots];
     let body;
-    if (W.tab === 'look') body = [swatch('skin', 'Skin tone'), chips('hair', 'Hair'), swatch('hairColor', 'Hair colour'), chips('eyes', 'Eyes'), chips('brows', 'Eyebrows'), chips('mouth', 'Mouth')];
-    else {
-      const slot = W.tab;
-      const items = CHR.ITEMS.filter((i) => i.slot === slot).sort((a, b) => (!!(b.free || ch.owned[b.id]) - !!(a.free || ch.owned[a.id])));
-      body = [slot !== 'top' ? h('button', { class: 'btn ghost small', onclick: () => set(slot, null) }, L[slot] ? 'Take it off' : 'Wearing nothing here') : null,
+    if (W.tab === 'look' || !slots.some(([k]) => k === W.tab)) {
+      body = [chips(C3.BASE.g, 'g', 'Body type', (_, v) => setG(v)), swatch(C3.BASE.skin, 'skin', 'Skin tone', SKIN_SW), chips(g === 'F' ? C3.BASE.hairF : C3.BASE.hairM, 'hair', 'Hair'),
+        swatch(C3.BASE.hairColor, 'hairColor', 'Hair colour'), chips(C3.BASE.face, 'face', 'Face'), swatch(C3.BASE.eyes, 'eyes', 'Eye colour', EYE_SW)];
+    } else {
+      const slot = W.tab; const must = slot === 'top' || slot === 'bot' || slot === 'shoes';
+      const items = C3.ITEMS.filter((i) => i.slot === slot && (i.g === '*' || i.g === g))
+        .sort((a, b) => (!!(b.free || ch.owned[b.id]) - !!(a.free || ch.owned[a.id])) || (['common', 'rare', 'epic', 'legendary'].indexOf(a.r) - ['common', 'rare', 'epic', 'legendary'].indexOf(b.r)));
+      body = [!must ? h('button', { class: 'btn ghost small', onclick: () => set(slot, null) }, L[slot] ? 'Take it off' : 'Wearing nothing here') : null,
         h('div', { class: 'wd-grid' }, items.map((it) => {
-          const own = it.free || ch.owned[it.id]; const on = L[slot] === it.id; const cost = CHR.COST[it.r];
+          const own = it.free || ch.owned[it.id]; const on = L[slot] === it.id; const cost = C3.COST[it.r];
           return h('button', { class: 'wd-item r-' + it.r + (on ? ' on' : '') + (own ? '' : ' locked'), onclick: () => {
-            if (own) return set(slot, on && slot !== 'top' ? null : it.id);
+            if (own) return set(slot, on && !must ? null : it.id);
             if (ch.shards >= cost) { if (confirm('Buy ' + it.name + ' for ' + cost + ' shards?')) act({ t: 'char.buy', id: it.id }); }
             else toast('Find it in a crate, or save up ' + cost + ' shards 💎');
           } },
-            h('img', { src: CHR.query({ ...L, [slot]: it.id }), alt: '', loading: 'lazy' }),
+            h('span', { class: 'wd-sw3', style: 'background:' + swatchOf(it) }, SLOT_ICON[slot] || ''),
             h('span', { class: 'wd-n' }, it.name),
             h('span', { class: 'wd-r' }, own ? RNAME[it.r] + (ch.owned[it.id] > 1 ? ' ×' + ch.owned[it.id] : '') : '🔒 💎 ' + cost));
         }))];
@@ -1775,26 +1814,26 @@
     return h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target.classList.contains('sheet-bg')) close(); } },
       h('div', { class: 'sheet stack' },
         h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Customize'), h('button', { class: 'iconbtn', onclick: close, 'aria-label': 'Close' }, '✕')),
-        h('div', { class: 'wd-preview' }, h('img', { src: CHR.query(L), alt: 'Preview' })),
+        h('div', { class: 'wd-preview' }, char3d(L, ch.look2d, 'wd-c3d', { fit: 1.08 })),
         h('div', { class: 'wd-tabs' }, tabs.map(([k, n, e]) => h('button', { class: 'chip' + (W.tab === k ? ' on' : ''), onclick: () => { W.tab = k; render(); } }, e + ' ' + n))),
         body,
-        h('p', { class: 'muted small' }, '💎 ' + ch.shards + ' shards. Duplicates from crates turn into shards; tap a 🔒 item to buy it.'),
+        h('p', { class: 'muted small' }, '💎 ' + ch.shards + ' shards. Duplicates from crates turn into shards; tap a 🔒 item to buy it.' + (ch.refunded ? ' Your old 2D items without a 3D version came back as ' + ch.refunded + ' shards.' : '')),
         h('div', { class: 'row wd-save', style: 'gap:10px' },
           h('button', { class: 'btn primary', onclick: () => { act({ t: 'char.save', look: L }); close(); toast('Looking good ✨'); } }, 'Save'),
           h('button', { class: 'btn ghost', style: 'max-width:130px', onclick: close }, 'Cancel')),
-        h('p', { class: 'muted small center', style: 'font-size:11px' }, CHR.CREDIT)));
+        h('p', { class: 'muted small center', style: 'font-size:11px' }, C3.CREDIT)));
   }
   function renderCratePop() {
     let el = $('crate-pop'); const r = S.room; const c = S.crate;
     if (!(c && c.item && r && r.chars)) { if (el) el.remove(); return; }
     const key = 'c' + c.n; if (el && el.dataset.key === key) return; if (el) el.remove();
-    const g = c.item; const it = CHR.BY_ID[g.id]; if (!it) return;
+    const g = c.item; const it = C3.BY_ID[g.id]; if (!it) return;
     const left = (c.left != null ? c.left : r.chars.crates - 1);
     const done = () => { S.crate = null; render(); };
     const fresh = h('div', { id: 'crate-pop', class: 'reveal-bg rv-' + it.r, onclick: (e) => { if (e.target.id === 'crate-pop') done(); } },
       h('div', { class: 'reveal' },
         h('div', { class: 'rays' }), h('div', { class: 'pack crate-box' }, '🎁'),
-        h('div', { class: 'flip' }, h('div', { class: 'crate-item r-' + it.r }, h('img', { src: CHR.query({ ...r.chars.look, [it.slot]: it.id }), alt: it.name }))),
+        h('div', { class: 'flip' }, h('div', { class: 'crate-item r-' + it.r }, char3d(C3.fits(it, r.chars.look.g) ? { ...r.chars.look, [it.slot]: it.id } : r.chars.look, r.chars.look2d, 'crate-c3d'))),
         h('div', { class: 'rv-text' },
           h('div', { class: 'rv-r r-' + it.r }, RNAME[it.r] + (it.r === 'legendary' ? ' ✨' : '')),
           h('b', null, (g.dup ? '' : 'New! ') + it.name),
@@ -2265,6 +2304,7 @@
     for (const a of [...oldN.attributes]) if (!newN.hasAttribute(a.name)) oldN.removeAttribute(a.name);
     for (const a of [...newN.attributes]) if (oldN.getAttribute(a.name) !== a.value) oldN.setAttribute(a.name, a.value);
     for (const k of ['onclick', 'oninput', 'onkeydown', 'onscroll', 'onpaste']) oldN[k] = newN[k];
+    if (oldN.nodeType === 1 && oldN.hasAttribute('data-c3d')) return; // the 3D viewer owns its canvas
     if (oldN.nodeName === 'INPUT' || oldN.nodeName === 'TEXTAREA') { if (oldN.value !== newN.value) oldN.value = newN.value; return; }
     const oc = [...oldN.childNodes], nc = [...newN.childNodes];
     for (let i = 0; i < nc.length; i++) { if (oc[i]) morph(oc[i], nc[i]); else oldN.appendChild(nc[i]); }
@@ -2326,7 +2366,7 @@
       live ? miniChat(S.room) : null, S.sheet === 'settings' && S.room ? settings(S.room) : null, S.sheet === 'install' ? installSheet() : null, S.sheet === 'crop' ? cropSheet() : null, S.sheet === 'wardrobe' && S.room ? wardrobe(S.room) : null, viewer());
     if (key !== lastKey) { app.replaceChildren(wrap); window.scrollTo(0, 0); lastKey = key; }
     else morph(app.firstChild, wrap);
-    renderTypingPop(); renderSurprise(); renderCardsPop(); renderCratePop();
+    renderTypingPop(); renderSurprise(); renderCardsPop(); renderCratePop(); sync3d();
     document.body.classList.toggle('minichat', !!(S.mini && live && MINI_VIEWS().includes(view())));
     const mini2 = $('mini-list');
     if (mini2 && (miniWas || S.chat.stickBottom)) mini2.scrollTop = mini2.scrollHeight;
