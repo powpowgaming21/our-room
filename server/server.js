@@ -17,6 +17,10 @@ const zlib = require('zlib');
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const AVATAR_MAX_BYTES = 300 * 1024;
 const GIF_MAX_BYTES = 3 * 1024 * 1024;
+const BANNER_MAX_BYTES = 400 * 1024;
+const BIO_MAX = 300, COMMENT_MAX = 500, PC_KEEP = 100, PC_SHOW = 50;
+// screens whose time is tracked on the profile (games, chat, the rest)
+const PLAY_KEYS = ['home','games','stats','pet','notes','watch','daily','wyr','q21','ttt','c4','rps','chat','wd','hm','mm','bs','db','ck','dg','tv','td','ml','er','uno','tt','cards','profile'];
 const PIN_MAX = 20;
 // built-in sticker pack: public/stickers/<key>.svg (drawn by tools/make-stickers.js)
 const STICKERS = ['love-you', 'miss-you', 'hug', 'kiss', 'heart-eyes', 'big-heart', 'good-morning', 'good-night', 'thinking-of-you', 'coffee', 'sorry', 'yay', 'hmph', 'call-me', 'counting-days', 'lol'];
@@ -116,7 +120,7 @@ function createApp(opts = {}) {
     const me = room.members[slot];
     push.notify(room, p, { title: me.emoji + ' ' + me.name, ...payload }, () => markDirty(room.code)).catch(() => {});
   }
-  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, online, lastSeen: toMs(m.lastSeen), tz: OT.cleanPref(m.tz) || 'auto' });
+  const pub = (m, online) => ({ name: m.name, emoji: m.emoji, color: m.color, pic: m.pic || null, banner: m.banner || null, bio: m.bio || '', since: m.joined || null, online, lastSeen: toMs(m.lastSeen), tz: OT.cleanPref(m.tz) || 'auto' });
 
   function viewFor(room, slot) {
     const p = G.other(slot);
@@ -147,6 +151,7 @@ function createApp(opts = {}) {
       v.chat = { unread: (room.chatUnseen && room.chatUnseen[slot]) || 0, partnerRead: mk.read[p] || 0, partnerDelivered: Math.max(mk.dlv[p] || 0, mk.read[p] || 0) };
       v.push = { on: push.has(room, slot), available: push.enabled };
       v.pins = room.pins || [];
+      { const pc = room.pcomments || {}; v.pcomments = { a: (pc.a || []).slice(-PC_SHOW), b: (pc.b || []).slice(-PC_SHOW) }; }
     }
     return v;
   }
@@ -199,7 +204,7 @@ function createApp(opts = {}) {
       if (room.members.b) return err('That room already has two people in it.');
       const prof = cleanProfile(msg, room.members.a.emoji, room.members.a.color, null);
       const token = crypto.randomBytes(18).toString('hex');
-      room.members.b = { token, ...prof, lastSeen: now() };
+      room.members.b = { token, ...prof, lastSeen: now(), joined: now() };
       attach(ws, room, 'b');
       send(ws, { t: 'joined', code, token });
       markDirty(code); broadcast(room); return;
@@ -288,6 +293,18 @@ function createApp(opts = {}) {
           if (old && old !== me.pic) await store.deleteMedia(room.code, old).catch(() => {});
           break;
         }
+        if (msg.t === 'profile.banner') { // same idea as the picture, for the wide banner on your profile
+          const me = room.members[slot]; const old = me.banner || null;
+          if (msg.mediaId == null) { me.banner = null; }
+          else {
+            const info = await store.mediaInfo(msg.mediaId | 0);
+            if (!info || info.code !== room.code || info.slot !== slot || !MEDIA_TYPES.image.includes(info.mime) || info.size > BANNER_MAX_BYTES || (me.bannerPending || 0) !== info.id) { e = 'That banner did not upload. Try again'; break; }
+            me.banner = info.id; me.bannerPending = null;
+          }
+          if (old && old !== me.banner) await store.deleteMedia(room.code, old).catch(() => {});
+          break;
+        }
+        if (msg.t === 'profile.bio') { room.members[slot].bio = G.clampMulti(msg.bio, BIO_MAX); break; }
         if (msg.t === 'profile.tz') { // each person picks the time zone their own times are shown in ('auto' = this device's)
           const tz = OT.cleanPref(msg.tz);
           if (tz == null) { e = 'That time zone is not recognised'; break; }
@@ -381,7 +398,7 @@ function createApp(opts = {}) {
           if (msg.mediaId != null) {
             const info = await store.mediaInfo(msg.mediaId | 0);
             const me0 = room.members[slot];
-            if (!info || info.code !== room.code || info.slot !== slot || info.id === me0.pic || info.id === me0.picPending) { e = 'That file did not upload. Try again'; break; }
+            if (!info || info.code !== room.code || info.slot !== slot || info.id === me0.pic || info.id === me0.picPending || info.id === me0.banner || info.id === me0.bannerPending) { e = 'That file did not upload. Try again'; break; }
             const kind = info.mime === 'image/gif' ? 'gif' : info.mime.startsWith('image/') ? 'image' : 'voice';
             media = { kind, mediaId: info.id };
             if (kind === 'voice') media.dur = Math.max(0, Math.min(60, Number(msg.dur) || 0));
@@ -413,6 +430,42 @@ function createApp(opts = {}) {
           for (const [sock] of socketsFor(room.code)) send(sock, { t: 'chat.msg', message: row });
           K.earn(room, slot, 'chat', t, 'm' + row.id);
           notifyPartner(room, slot, { body: media ? ({ image: '📷 Sent you a photo', voice: '🎤 Sent you a voice note', gif: '🎞️ Sent you a GIF', sticker: '💝 Sent you a sticker' })[media.kind] : text.slice(0, 140), tag: 'chat', url: '/#chat' });
+        } else { e = 'Unknown action'; changed = false; }
+        break;
+      }
+      case 'prof': { // playtime heartbeat, profile stats, and the comment wall
+        if (msg.t === 'prof.beat') { // the app was on screen: add the seconds (never more than the real time since the last beat)
+          changed = false;
+          const prev = ctx.beatAt || 0; ctx.beatAt = t;
+          const el = prev ? (t - prev) / 1000 : 45; const s = Math.min(Number(msg.s) || 0, el, 45);
+          if (s >= 1) { const me = room.members[slot]; if (!me.play) me.play = { t: 0, g: {} }; me.play.t += s; const k = PLAY_KEYS.includes(msg.v) ? msg.v : 'home'; me.play.g[k] = (me.play.g[k] || 0) + s; markDirty(room.code); }
+          break;
+        }
+        if (msg.t === 'prof.open') { // numbers that aren't part of the normal room view
+          changed = false;
+          if (limited('profopen:' + room.code + slot, 40, 60e3)) break;
+          const c = await store.countMessages(room.code).catch(() => ({ a: 0, b: 0 }));
+          const pl = (s2) => { const p2 = room.members[s2] && room.members[s2].play; return p2 ? { t: Math.round(p2.t), g: Object.fromEntries(Object.entries(p2.g).map(([k, v2]) => [k, Math.round(v2)])) } : { t: 0, g: {} }; };
+          send(ws, { t: 'prof.stats', msgs: c, play: { a: pl('a'), b: pl('b') } });
+          break;
+        }
+        if (!room.members.b) { e = 'Waiting for your person to join'; break; }
+        if (!room.pcomments) room.pcomments = { a: [], b: [] };
+        if (msg.t === 'prof.comment') {
+          const on = msg.on === 'a' || msg.on === 'b' ? msg.on : null; if (!on) { e = 'Whose profile?'; break; }
+          if (limited('pcomment:' + room.code + slot, 8, 60e3)) { e = 'Slow down a little 💌'; break; }
+          const text = G.clampMulti(msg.text, COMMENT_MAX); if (!text) { e = 'Write something first'; break; }
+          if (!room.pcSeq) room.pcSeq = 1;
+          const arr = room.pcomments[on] || (room.pcomments[on] = []);
+          arr.push({ id: room.pcSeq++, by: slot, text, at: t });
+          if (arr.length > PC_KEEP) arr.splice(0, arr.length - PC_KEEP);
+          if (on !== slot) notifyPartner(room, slot, { body: '📝 Wrote on your profile: ' + text.slice(0, 100), tag: 'pcomment', url: '/#profile' }, 'pcomment', 10000);
+        } else if (msg.t === 'prof.del') { // the author, or the owner of that profile, can remove a comment
+          const on = msg.on === 'a' || msg.on === 'b' ? msg.on : null; if (!on) { e = 'Whose profile?'; break; }
+          const arr = room.pcomments[on] || []; const c = arr.find((x) => x.id === (msg.id | 0));
+          if (!c) { changed = false; break; }
+          if (c.by !== slot && on !== slot) { e = 'You can only delete your own comments or comments on your profile'; break; }
+          room.pcomments[on] = arr.filter((x) => x.id !== c.id);
         } else { e = 'Unknown action'; changed = false; }
         break;
       }
@@ -504,12 +557,13 @@ function createApp(opts = {}) {
     if (req.method === 'POST' && url.pathname === '/api/media') {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
       if (limited('media:' + who.room.code + who.slot, 30, 600e3) || limited('mediaip:' + ip, 60, 600e3)) return json(res, 429, { error: 'Lots of uploads. Wait a few minutes' });
-      const avatar = String(req.headers['x-purpose'] || '') === 'avatar';
+      const purpose = String(req.headers['x-purpose'] || '');
+      const banner = purpose === 'banner'; const avatar = purpose === 'avatar' || banner; // both are single photos for your own profile
       if (!avatar && !who.room.members.b) return json(res, 400, { error: 'Your person has not joined yet' });
       const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       if (avatar ? !MEDIA_TYPES.image.includes(mime) : ![...MEDIA_TYPES.image, ...MEDIA_TYPES.gif, ...MEDIA_TYPES.voice].includes(mime)) return json(res, 415, { error: avatar ? 'Only photos' : 'Only photos, GIFs and voice notes' });
       const isGif = mime === 'image/gif';
-      const limit = avatar ? AVATAR_MAX_BYTES : isGif ? GIF_MAX_BYTES : mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
+      const limit = banner ? BANNER_MAX_BYTES : avatar ? AVATAR_MAX_BYTES : isGif ? GIF_MAX_BYTES : mime.startsWith('image/') ? 900 * 1024 : MEDIA_MAX_BYTES;
       const bigMsg = isGif ? 'That GIF is too big. GIFs can be up to 3 MB' : 'That file is too big';
       if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return json(res, 413, { error: bigMsg }); }
       const chunks = []; let size = 0; let tooBig = false;
@@ -522,9 +576,9 @@ function createApp(opts = {}) {
       if (isGif && !/^GIF8[79]a/.test(Buffer.concat(chunks).subarray(0, 6).toString('latin1'))) return json(res, 415, { error: 'That doesn’t look like a GIF' });
       const id = await store.saveMedia(who.room.code, who.slot, mime, Buffer.concat(chunks), now());
       if (avatar) { // remember it as "not yet chosen"; an earlier unused upload is thrown away
-        const me = who.room.members[who.slot];
-        if (me.picPending && me.picPending !== me.pic) await store.deleteMedia(who.room.code, me.picPending).catch(() => {});
-        me.picPending = id; markDirty(who.room.code);
+        const me = who.room.members[who.slot]; const pk = banner ? 'bannerPending' : 'picPending'; const cur = banner ? 'banner' : 'pic';
+        if (me[pk] && me[pk] !== me[cur]) await store.deleteMedia(who.room.code, me[pk]).catch(() => {});
+        me[pk] = id; markDirty(who.room.code);
       }
       return json(res, 200, { id });
     }
