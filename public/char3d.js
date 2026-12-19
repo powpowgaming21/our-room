@@ -15,7 +15,8 @@ function material(name, look, it) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
   if (name === 'M_skin' || name === 'M_lips') m.map = tex('skin_skin_' + look.skin);
   else if (name === 'M_eye') m.map = tex('eyes_eye_' + look.eyes);
-  else if (name === 'M_hair' || name === 'M_eyebrows') { m.color.set('#' + look.hairColor); m.roughness = 0.7; }
+  else if (name === 'M_eyebrows') { m.color.set('#' + (look.browColor || look.hairColor)); m.roughness = 0.7; } // eyebrows: own colour, falls back to hair colour for older looks
+  else if (name === 'M_hair') { m.color.set('#' + look.hairColor); m.roughness = 0.7; }
   else if (name === 'M_glass') { m.color.set(it && it.fx === 'shade' ? '#1b1b22' : '#cfe3ff'); m.transparent = true; m.opacity = it && it.fx === 'shade' ? 0.85 : 0.25; m.roughness = 0.1; }
   else if (name === 'M_clockandjewel') { m.map = tex('clock_clock_and_jwel'); m.metalness = 0.6; m.roughness = 0.35; }
   else if (name === 'M_cloth' || name === 'M_beltstrap') {

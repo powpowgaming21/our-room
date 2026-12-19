@@ -72,6 +72,7 @@ function open(c) {
 function cleanLook(look, owned) {
   const L = look || {}; const g = L.g === 'F' ? 'F' : 'M'; const D = C.DEFAULT[g]; const out = { g };
   for (const k of ['skin', 'face', 'eyes', 'hairColor', 'hair']) out[k] = C.hasBase(k, String(L[k] == null ? '' : L[k]), g) ? String(L[k]) : D[k];
+  out.browColor = C.hasBase('hairColor', String(L.browColor == null ? '' : L.browColor), g) ? String(L.browColor) : out.hairColor; // eyebrow colour; older looks without it match their hair
   for (const [slot] of C.SLOTS) {
     const id = L[slot]; const it = id ? C.BY_ID[id] : null;
     if (id && (!it || it.slot !== slot)) return { err: 'That item doesn’t fit there' };
