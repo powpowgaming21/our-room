@@ -1758,7 +1758,7 @@
       }).catch(() => { el._loading = false; S.no3d = true; fallback2d(el); });
     });
   }
-  function openWardrobe() { const ch = S.room && S.room.chars; if (!ch) return; S.wd = { look: { ...ch.look }, tab: 'look' }; S.sheet = 'wardrobe'; render(); }
+  function openWardrobe() { const ch = S.room && S.room.chars; if (!ch) return; S.wd = { look: { ...ch.look, browColor: ch.look.browColor || ch.look.hairColor }, tab: 'look' }; S.sheet = 'wardrobe'; render(); }
   function charCard(r, mine, p) {
     const ch = r.chars; if (!ch) return null;
     const look = mine ? ch.look : ch.partnerLook; const l2 = mine ? ch.look2d : ch.partnerLook2d;
@@ -1784,7 +1784,7 @@
     const ch = r.chars; const W = S.wd; if (!ch || !W) return null; const L = W.look; const g = L.g === 'F' ? 'F' : 'M';
     const close = () => { S.sheet = null; S.wd = null; render(); };
     const set = (k, v) => { L[k] = v; render(); };
-    const setG = (v) => { if (v === g) return; const D = C3.DEFAULT[v]; const keep = { skin: L.skin, eyes: L.eyes, hairColor: L.hairColor, bg: L.bg, glasses: L.glasses };
+    const setG = (v) => { if (v === g) return; const D = C3.DEFAULT[v]; const keep = { skin: L.skin, eyes: L.eyes, hairColor: L.hairColor, browColor: L.browColor, bg: L.bg, glasses: L.glasses };
       const own = (id) => id && (ch.owned[id] || (C3.BY_ID[id] && C3.BY_ID[id].free)); W.look = { ...D, ...keep, glasses: own(keep.glasses) ? keep.glasses : null, bg: own(keep.bg) ? keep.bg : null }; render(); };
     const chips = (list, k, label, fn) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'chips' }, list.map(([v, n]) => h('button', { class: 'chip' + (L[k] === v ? ' on' : ''), onclick: () => (fn || set)(k === 'g' ? v : k, v) }, n))));
     const swatch = (list, k, label, col) => h('div', null, h('label', { class: 'lbl' }, label), h('div', { class: 'wd-sw' }, list.map(([v, n]) => h('button', { class: L[k] === v ? 'on' : '', style: '--sw:#' + (col ? col[v] : v), 'aria-label': n, onclick: () => set(k, v) }))));
@@ -1793,7 +1793,7 @@
     let body;
     if (W.tab === 'look' || !slots.some(([k]) => k === W.tab)) {
       body = [chips(C3.BASE.g, 'g', 'Body type', (_, v) => setG(v)), swatch(C3.BASE.skin, 'skin', 'Skin tone', SKIN_SW), chips(g === 'F' ? C3.BASE.hairF : C3.BASE.hairM, 'hair', 'Hair'),
-        swatch(C3.BASE.hairColor, 'hairColor', 'Hair colour'), chips(C3.BASE.face, 'face', 'Face'), swatch(C3.BASE.eyes, 'eyes', 'Eye colour', EYE_SW)];
+        swatch(C3.BASE.hairColor, 'hairColor', 'Hair colour'), swatch(C3.BASE.hairColor, 'browColor', 'Eyebrow colour'), chips(C3.BASE.face, 'face', 'Face'), swatch(C3.BASE.eyes, 'eyes', 'Eye colour', EYE_SW)];
     } else {
       const slot = W.tab; const must = slot === 'top' || slot === 'bot' || slot === 'shoes';
       const items = C3.ITEMS.filter((i) => i.slot === slot && (i.g === '*' || i.g === g))
