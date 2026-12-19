@@ -50,8 +50,25 @@ function idleClip(bones) {
     const base = o.quaternion.clone(); const pw = rel(o); const pwi = pw.clone().invert(); const vals = [];
     for (const t of T) { const tgt = new THREE.Vector3(side * (0.2 + s(t, 0.02)), -1, 0.04 + s(t, 0.03)).normalize(); const rw = new THREE.Quaternion().setFromUnitVectors(dir, tgt);
       vals.push(...pwi.clone().multiply(rw).multiply(pw).multiply(base).toArray()); }
-    tracks.push(new THREE.QuaternionKeyframeTrack(o.name + '.quaternion', T, vals)); };
-  qa('LeftUpperArm', 'LeftLowerArm'); qa('RightUpperArm', 'RightLowerArm');
+    tracks.push(new THREE.QuaternionKeyframeTrack(o.name + '.quaternion', T, vals)); return { o, side, root, inv }; };
+  const arms = [qa('LeftUpperArm', 'LeftLowerArm'), qa('RightUpperArm', 'RightLowerArm')].filter(Boolean);
+  // soft elbow bend: swing each forearm a little forward (and slightly inward) from the relaxed upper arm
+  for (const [lb, hb, A] of [['LeftLowerArm', 'LeftHand', arms[0]], ['RightLowerArm', 'RightHand', arms[1]]]) {
+    const o = bones[lb], c = bones[hb]; if (!o || !c || !A) continue;
+    const { root, inv } = A; const pos = (b) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld).applyMatrix4(inv);
+    const pwOf = (bone, extraQ) => { const out = new THREE.Quaternion(); const chain = []; for (let p = bone.parent; p && p.type !== 'Scene' && !p.userData.c3root; p = p.parent) chain.unshift(p); for (const p of chain) out.multiply(p === A.o ? extraQ : p.quaternion); return out; };
+    const base = o.quaternion.clone(); const vals = [];
+    for (let i = 0; i < T.length; i++) {
+      const uq = new THREE.Quaternion().fromArray(tracks.find((tr) => tr.name === A.o.name + '.quaternion').values, i * 4);
+      A.o.quaternion.copy(uq); root.updateWorldMatrix(true, true);
+      const dir = pos(c).sub(pos(o)).normalize(); const side = Math.sign(pos(o).x) || 1;
+      const tgt = new THREE.Vector3(dir.x - side * 0.06, dir.y, dir.z + 0.32 + s(T[i], 0.035)).normalize();
+      const pw = pwOf(o, uq); const rw = new THREE.Quaternion().setFromUnitVectors(dir, tgt);
+      vals.push(...pw.clone().invert().multiply(rw).multiply(pw).multiply(base).toArray());
+    }
+    A.o.quaternion.copy(A.o.quaternion); root.updateWorldMatrix(true, true);
+    tracks.push(new THREE.QuaternionKeyframeTrack(o.name + '.quaternion', T, vals));
+  }
     q('Spine', (t) => [s(t * 2, 0.012), 0, s(t, 0.02)]);
   q('Chest', (t) => [s(t * 2, 0.02), 0, 0]);
   q('Neck', (t) => [s(t * 2 + 0.5, 0.015), s(t, 0.05), 0]);
@@ -80,7 +97,7 @@ async function build(look, renderer) {
     const n = o.name.toLowerCase().replace(/^[mf]_body_/, '');
     const key = n.replace(/_\d+$/, '');
     if (key === 'head1' || key === 'head2') o.visible = key === face;
-    else if (key === 'feet_lh' || key === 'feet_hh') o.visible = shoes ? feet.toLowerCase() === key : key === 'feet_lh';
+    else if (key === 'feet_lh' || key === 'feet_hh') o.visible = key === (shoes && feet ? feet.toLowerCase() : 'feet_lh'); // closed shoes sit over the bare feet, so the ankles stay
     else if (hide.has(key)) o.visible = false;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     const nm = mats.map((m) => material(m.name, L, null)); o.material = Array.isArray(o.material) ? nm : nm[0]; });
@@ -91,22 +108,30 @@ async function build(look, renderer) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const nm = mats.map((m) => { const x = material(m.name, L, p.it); if (x.metalness > 0.5) x.envMap = env; return x; }); o.material = Array.isArray(o.material) ? nm : nm[0]; o.frustumCulled = false;
       if (o.isSkinnedMesh) { const sk = o.skeleton; o.bind(new THREE.Skeleton(sk.bones.map((b) => bones[b.name] || b), sk.boneInverses), o.bindMatrix); o.removeFromParent(); root.add(o); }
-      else { const m = o.matrixWorld.clone(); o.removeFromParent(); root.updateMatrixWorld(true); const hb = bones.Head; hb.add(o); m.premultiply(hb.matrixWorld.clone().invert()); m.decompose(o.position, o.quaternion, o.scale); }
+      else { const m = o.matrixWorld.clone(); o.removeFromParent(); root.updateMatrixWorld(true); const hb = (/watch/i.test(p.mesh) && bones.LeftHand) ? bones.LeftHand : bones.Head; hb.add(o); // watches ride the wrist, everything else the head
+      m.premultiply(hb.matrixWorld.clone().invert()); m.decompose(o.position, o.quaternion, o.scale); }
     } });
   return { root, bones };
 }
 export function supported() { try { const c = document.createElement('canvas'); return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'))); } catch { return false; } }
 export function mount(el, look, opts = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
   el.appendChild(renderer.domElement); renderer.domElement.className = 'c3d-canvas';
   const scene = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(26, 1, 0.05, 50);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8fa0, 2.3)); const d = new THREE.DirectionalLight(0xffffff, 1.8); d.position.set(1.4, 3, 2.6); scene.add(d);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9a8c4, 1.9)); const d = new THREE.DirectionalLight(0xfff6ee, 2.1); d.position.set(1.4, 3, 2.6); scene.add(d);
+  const rim = new THREE.DirectionalLight(0xdfe8ff, 1.1); rim.position.set(-2, 2.2, -2.4); scene.add(rim); const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-1.6, 0.8, 2.2); scene.add(fill);
   const stage = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.06, 48), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 })); stage.position.y = -0.03; scene.add(stage);
   const turn = new THREE.Group(); scene.add(turn);
   let curW = 0, curH = 0, mixer = null, cur = null, key = '', alive = true, raf = 0, last = 0, rotY = opts.rot || 0.35, drag = null, visible = true, token = 0;
   const size = () => { const w = el.clientWidth || 200, h = el.clientHeight || 300; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); curW = w; curH = h; renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px'; cam.aspect = w / h; const fit = opts.fit || 1;
-    cam.position.set(0, 0.86, 4.1 / fit * Math.max(1, 0.62 / cam.aspect)); cam.lookAt(0, 0.82, 0); cam.updateProjectionMatrix(); };
+    frame(fit); };
+  // crate reveal: frame the new item so it is big and centred (pants on the legs, shoes at the feet, glasses/caps/earrings on the head...)
+  const FOCUS = { top: [1.12, 1.5], bot: [0.52, 2.35], shoes: [0.3, 1.7], hat: [1.5, 1.05], glasses: [1.52, 0.95], beard: [1.46, 1.0], ear: [1.5, 1.0], watch: [0.82, 1.8] };
+  const frame = (fit) => { const f = FOCUS[opts.focus]; const tall = Math.max(1, 0.62 / cam.aspect);
+    if (f && cam.aspect > 0.8) { const d = f[1] * Math.max(1, 1 / cam.aspect); const x = opts.focus === 'watch' ? 0.2 : 0; cam.position.set(x, f[0], d); cam.lookAt(x, f[0], 0); }
+    else { cam.position.set(0, 0.86, 4.1 / fit * tall); cam.lookAt(0, 0.82, 0); }
+    cam.updateProjectionMatrix(); };
   function bg(L) { const b = L && L.bg && C.BY_ID[L.bg]; el.style.background = b ? (b.b.length > 1 ? 'linear-gradient(160deg,#' + b.b[0] + ',#' + b.b[1] + ')' : '#' + b.b[0]) : ''; }
   async function set(L) {
     const k = JSON.stringify(L || null); if (k === key) return; key = k; const my = ++token; bg(L);

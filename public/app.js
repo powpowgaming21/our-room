@@ -1740,7 +1740,7 @@
   let V3 = null; const V3live = new Set();
   const load3d = () => V3 || (V3 = import('/char3d.js').catch((e) => { V3 = null; throw e; }));
   function char3d(look, look2d, cls, opts) {
-    return h('div', { class: 'c3d ' + (cls || ''), 'data-c3d': opts && opts.fit ? String(opts.fit) : '1', 'data-look': JSON.stringify(look || null), 'data-l2': CHR.query(look2d || null) });
+    return h('div', { class: 'c3d ' + (cls || ''), 'data-c3d': opts && opts.fit ? String(opts.fit) : '1', 'data-focus': (opts && opts.focus) || '', 'data-look': JSON.stringify(look || null), 'data-l2': CHR.query(look2d || null) });
   }
   function fallback2d(el) { if (el.querySelector('img')) return; el.classList.add('flat'); const im = document.createElement('img'); im.src = el.dataset.l2; im.alt = ''; el.appendChild(im); }
   function sync3d() {
@@ -1754,7 +1754,7 @@
       load3d().then((m) => {
         el._loading = false; if (!el.isConnected) return;
         if (!m.supported()) { S.no3d = true; return fallback2d(el); }
-        el._v = m.mount(el, JSON.parse(el.dataset.look || 'null'), { fit: +el.dataset.c3d || 1, onFail: () => { if (el._v) el._v.dispose(); el._v = null; fallback2d(el); } }); V3live.add(el);
+        el._v = m.mount(el, JSON.parse(el.dataset.look || 'null'), { focus: el.dataset.focus || '', fit: +el.dataset.c3d || 1, onFail: () => { if (el._v) el._v.dispose(); el._v = null; fallback2d(el); } }); V3live.add(el);
       }).catch(() => { el._loading = false; S.no3d = true; fallback2d(el); });
     });
   }
@@ -1833,7 +1833,7 @@
     const fresh = h('div', { id: 'crate-pop', class: 'reveal-bg rv-' + it.r, onclick: (e) => { if (e.target.id === 'crate-pop') done(); } },
       h('div', { class: 'reveal' },
         h('div', { class: 'rays' }), h('div', { class: 'pack crate-box' }, '🎁'),
-        h('div', { class: 'flip' }, h('div', { class: 'crate-item r-' + it.r }, char3d(C3.fits(it, r.chars.look.g) ? { ...r.chars.look, [it.slot]: it.id } : r.chars.look, r.chars.look2d, 'crate-c3d'))),
+        h('div', { class: 'flip' }, h('div', { class: 'crate-item r-' + it.r }, char3d(C3.fits(it, r.chars.look.g) ? { ...r.chars.look, [it.slot]: it.id } : r.chars.look, r.chars.look2d, 'crate-c3d', { focus: it.slot }))),
         h('div', { class: 'rv-text' },
           h('div', { class: 'rv-r r-' + it.r }, RNAME[it.r] + (it.r === 'legendary' ? ' ✨' : '')),
           h('b', null, (g.dup ? '' : 'New! ') + it.name),
