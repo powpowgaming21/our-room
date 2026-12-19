@@ -359,6 +359,63 @@ function tvView(room, slot) {
 }
 
 // ================= Truth or dare =================
+// No-repeat decks: each room keeps, per kind (truth / dare), a shuffled deck of prompt TEXTS (not
+// indices, so adding prompts never shifts anything). A card is dealt from the top; nothing repeats
+// until the whole pool has been played. When the deck runs out it reshuffles, and the cards played
+// most recently are pushed to the bottom so a new round never starts with something just seen.
+const TD_KINDS = ['truth', 'dare'];
+const tdPool = (kind) => (kind === 'dare' ? P.DARES : P.TRUTHS);
+const tdGap = (n) => Math.min(10, Math.floor(n / 3)); // how many recent cards stay away after a reshuffle
+function tdNewDeck(g) { return { truth: { left: [], played: [], hist: [] }, dare: { left: [], played: [], hist: [] } }; }
+// Make sure g.deck exists and matches the current pools. Old rooms only had g.seen (pool indices);
+// those are translated to prompt texts as already-played cards, so nothing they saw recently comes back early.
+function tdEnsureDeck(g) {
+  if (!g.deck || typeof g.deck !== 'object') {
+    g.deck = tdNewDeck(g);
+    for (const kind of TD_KINDS) {
+      const pool = tdPool(kind); const d = g.deck[kind];
+      const old = g.seen && Array.isArray(g.seen[kind]) ? g.seen[kind] : [];
+      for (const i of old) if (Number.isInteger(i) && i >= 0 && i < pool.length && !d.played.includes(pool[i])) d.played.push(pool[i]);
+      d.hist = d.played.slice(-tdGap(pool.length));
+      d.left = shuffle(pool.filter((t) => !d.played.includes(t)));
+    }
+    return true;
+  }
+  let changed = false;
+  for (const kind of TD_KINDS) {
+    const pool = tdPool(kind); let d = g.deck[kind];
+    if (!d || !Array.isArray(d.left) || !Array.isArray(d.played)) { d = g.deck[kind] = { left: [], played: [], hist: [] }; changed = true; }
+    if (!Array.isArray(d.hist)) { d.hist = d.played.slice(-tdGap(pool.length)); changed = true; }
+    const inPool = new Set(pool);
+    const left = d.left.filter((t) => inPool.has(t)); const played = d.played.filter((t) => inPool.has(t));
+    if (left.length !== d.left.length || played.length !== d.played.length) changed = true;
+    d.left = left; d.played = played; d.hist = d.hist.filter((t) => inPool.has(t));
+    // prompts added since the deck was built join the rest of this round, in random spots
+    const known = new Set([...d.left, ...d.played]);
+    const added = pool.filter((t) => !known.has(t));
+    for (const t of shuffle(added)) { d.left.splice(Math.floor(Math.random() * (d.left.length + 1)), 0, t); changed = true; }
+  }
+  return changed;
+}
+function tdReshuffle(d, pool) {
+  const gap = tdGap(pool.length);
+  const recent = new Set(d.hist.slice(-gap));
+  const deck = shuffle(pool);
+  // keep recently played cards out of the top of the new deck (they go to the bottom, shuffled)
+  const top = deck.filter((t) => !recent.has(t)); const bottom = deck.filter((t) => recent.has(t));
+  d.left = top.concat(shuffle(bottom)); d.played = [];
+}
+function tdDraw(g, kind) {
+  tdEnsureDeck(g);
+  const pool = tdPool(kind); const d = g.deck[kind];
+  if (!d.left.length) tdReshuffle(d, pool);
+  // never deal the card that is on the table right now (e.g. after a swap)
+  if (g.card && d.left.length > 1 && d.left[0] === g.card.text) d.left.push(d.left.shift());
+  const text = d.left.shift();
+  d.played.push(text); d.hist.push(text);
+  if (d.hist.length > 40) d.hist = d.hist.slice(-40);
+  return text;
+}
 function td(room, slot, msg) {
   const g = room.games.td;
   switch (msg.t) {
@@ -366,13 +423,11 @@ function td(room, slot, msg) {
       if (g.turn !== slot) return 'It is not your turn to pick';
       if (g.card) return 'Finish this one first';
       const kind = msg.kind === 'dare' ? 'dare' : 'truth';
-      const list = kind === 'dare' ? P.DARES : P.TRUTHS;
-      g.card = { kind, text: list[fresh(list.length, g.seen[kind])], for: slot }; return null;
+      g.card = { kind, text: tdDraw(g, kind), for: slot }; return null;
     }
     case 'td.swap': {
       if (!g.card || g.card.for !== slot) return 'Not now';
-      const list = g.card.kind === 'dare' ? P.DARES : P.TRUTHS;
-      g.card.text = list[fresh(list.length, g.seen[g.card.kind])]; g.swaps[slot]++; return null;
+      g.card.text = tdDraw(g, g.card.kind); g.swaps[slot]++; return null;
     }
     case 'td.done': {
       if (!g.card) return null;
@@ -381,6 +436,8 @@ function td(room, slot, msg) {
   }
   return 'Unknown action';
 }
+// Phones only need the table state, not the decks.
+function tdView(room) { const g = room.games.td; return { turn: g.turn, card: g.card, count: g.count, swaps: g.swaps }; }
 
 // ================= Who's most likely to =================
 function newMlPrompt(g) { g.idx = fresh(P.LIKELY.length, g.seen); g.picks = {}; }
@@ -418,8 +475,9 @@ function ensureGames(room) {
   add('ck', () => newCk('a', 1, { a: 0, b: 0 }));
   add('dg', () => newDg('a', 1, { a: 0, b: 0 }));
   add('tv', () => newTv('a', 1, null));
-  add('td', () => ({ turn: 'a', card: null, seen: { truth: [], dare: [] }, count: { a: { truth: 0, dare: 0 }, b: { truth: 0, dare: 0 } }, swaps: { a: 0, b: 0 } }));
+  add('td', () => ({ turn: 'a', card: null, seen: { truth: [], dare: [] }, deck: tdNewDeck(), count: { a: { truth: 0, dare: 0 }, b: { truth: 0, dare: 0 } }, swaps: { a: 0, b: 0 } }));
   add('ml', () => { const g = { idx: 0, seen: [], picks: {}, agreed: 0, total: 0, named: { a: 0, b: 0 } }; newMlPrompt(g); return g; });
+  if (gm.td && tdEnsureDeck(gm.td)) added = true;
   return added;
 }
 
@@ -434,7 +492,7 @@ function views(room, slot) {
   const g = room.games;
   return {
     wd: wdView(room, slot), hm: hmView(room, slot), mm: mmView(room), bs: bsView(room, slot), db: g.db, ck: ckView(room),
-    dg: dgView(room, slot), tv: tvView(room, slot), td: g.td, ml: mlView(room, slot),
+    dg: dgView(room, slot), tv: tvView(room, slot), td: tdView(room), ml: mlView(room, slot),
   };
 }
 
@@ -472,4 +530,4 @@ function stats(room) {
   };
 }
 
-module.exports = { ensureGames, handle, views, stats, wdScore, ckMoves, bsPlace, BS_N, BS_SHIPS, DB_N, PREFIX };
+module.exports = { ensureGames, handle, views, stats, tdDraw, tdEnsureDeck, wdScore, ckMoves, bsPlace, BS_N, BS_SHIPS, DB_N, PREFIX };

@@ -714,7 +714,7 @@
       { v: 'wyr', e: '🤔', t: 'Would you rather', d: 'Pick in secret, then reveal', b: r.wyr.partnerPicked && !r.wyr.mine ? p.name + ' picked' : null },
       { v: 'ml', e: '👉', t: 'Most likely to', d: 'Point at each other', b: r.ml && r.ml.partnerPicked && !r.ml.mine ? p.name + ' picked' : null },
       { v: 'tv', e: '💭', t: 'Trivia about us', d: 'How well do you know them?', b: r.tv && r.tv.partnerLocked && !r.tv.mine ? 'Your turn' : (r.tv && r.tv.both && r.tv.aboutMe && r.tv.judged == null ? 'Judge' : null) },
-      { v: 'td', e: '😘', t: 'Truth or dare', d: 'Sweet and a little flirty', b: !td0.card && mine(td0.turn) ? 'Your pick' : (td0.card && mine(td0.card.for) ? 'Your turn' : null) },
+      { v: 'td', e: '😘', t: 'Truth or dare', d: 'Funny, flirty and a little spicy', b: !td0.card && mine(td0.turn) ? 'Your pick' : (td0.card && mine(td0.card.for) ? 'Your turn' : null) },
       { v: 'dg', e: '🎨', t: 'Draw and guess', d: 'One draws, one guesses', b: dg0.phase === 'draw' && dg0.iAmDrawer && !dg0.strokes.length ? 'Draw!' : null },
       { v: 'wd', e: '🟩', t: 'Wordle duel', d: 'Same word, fewest guesses', b: r.wd && !r.wd.myDone && !r.wd.result ? (r.wd.partnerDone ? p.name + ' finished' : null) : null },
       { v: 'q21', e: '❓', t: '21 Questions', d: 'Guess what they are thinking', b: q21Badge(r) },
